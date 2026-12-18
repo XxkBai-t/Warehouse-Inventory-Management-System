@@ -27,11 +27,6 @@ async function handleSubmit() {
     loading.value = false;
   }
 }
-
-function quickFill(u, p) {
-  username.value = u;
-  password.value = p;
-}
 </script>
 
 <template>
@@ -111,34 +106,6 @@ function quickFill(u, p) {
             {{ loading ? '登录中...' : '立即登录' }}
           </button>
         </form>
-
-        <!-- Demo quick-fill helper -->
-        <div class="mt-5 pt-4 border-t border-slate-100">
-          <p class="text-xs text-slate-400 mb-2">演示测试账号（点击快速填充）：</p>
-          <div class="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded-lg text-xs bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200/80 cursor-pointer"
-              @click="quickFill('admin', 'admin123')"
-            >
-              管理员
-            </button>
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded-lg text-xs bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200/80 cursor-pointer"
-              @click="quickFill('operator', '123456')"
-            >
-              操作员
-            </button>
-            <button
-              type="button"
-              class="py-1.5 px-2 rounded-lg text-xs bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200/80 cursor-pointer"
-              @click="quickFill('viewer', '123456')"
-            >
-              只读人员
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   </div>

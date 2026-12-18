@@ -38,15 +38,21 @@ docker compose up -d --build
 
 ---
 
-## 默认初始化账号（首次启动自动生成）
+## 初始管理员账号与角色说明
 
-| 角色 | 登录账号 | 初始密码 | 权限说明 |
-| :--- | :--- | :--- | :--- |
-| 管理员（Admin） | `admin` | `admin123` | 全部权限：账号/角色管理、货品归档、库存盘点、冲销单据、全部日志与统计 |
-| 操作员（Operator） | `operator` | `123456` | 查看实时库存、新增/编辑/停用与恢复货品、快捷及批量出入库、查看统计与日志 |
-| 只读人员（Viewer） | `viewer` | `123456` | 仅查看库存、统计报表、导出 Excel 与查看日志，不可修改数据 |
+首次启动空数据库时，系统仅自动创建一个初始管理员账号（可通过环境变量 `INIT_ADMIN_USER` / `INIT_ADMIN_PASS` 自定义）：
+- 默认账号：`admin`
+- 默认密码：`admin123`
 
-> 正式上线前请务必登录管理员账号修改默认密码，并在部署环境变量中设置随机 `JWT_SECRET`。
+登录管理员账号后，可在「管理 → 账号与权限」中为团队成员创建账号并分配角色：
+
+| 角色 | 权限说明 |
+| :--- | :--- |
+| 管理员（Admin） | 全部权限：账号/角色管理、停用与彻底删除误建货品、库存盘点、冲销单据、全部日志与统计 |
+| 操作员（Operator） | 查看实时库存、新增/编辑/停用与恢复货品、快捷及批量出入库、查看统计与日志 |
+| 只读人员（Viewer） | 仅查看库存、统计报表、导出 Excel 与查看日志，不可修改数据 |
+
+> 正式上线前请务必修改默认管理员密码，并在部署环境变量中设置随机 `JWT_SECRET`。
 
 ---
 
@@ -66,10 +72,10 @@ docker compose up -d --build
 
 ```text
 ├── server/                 # Node.js + Express + node:sqlite 后端
-│   ├── db.js               # SQLite 建表、事务封装与初始演示数据
+│   ├── db.js               # SQLite 建表、事务封装与初始管理员初始化
 │   ├── index.js            # 服务入口与静态资源托管
 │   ├── middleware/auth.js  # JWT 实时鉴权、角色拦截与登录限流
-│   └── routes/             # auth / users / categories / items / stock / stats
+│   └── routes/             # auth / users / items / stock / stats
 ├── client/                 # Vue 3 + Vite + Tailwind CSS + PWA 前端
 │   ├── public/             # manifest.json / sw.js / icon.svg
 │   └── src/                # api / stores / utils / components / views

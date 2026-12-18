@@ -89,6 +89,19 @@ async function resetPassword(u) {
   }
 }
 
+async function deleteUser(u) {
+  const ok = window.confirm(
+    `确定彻底删除账号「${u.name} (@${u.username})」吗？\n\n注意：删除后无法恢复；若该账号已有历史操作日志，请改用「禁用」。`
+  );
+  if (!ok) return;
+  try {
+    await api.deleteUser(u.id);
+    await fetchUsers();
+  } catch (err) {
+    alert(err.message || '删除失败');
+  }
+}
+
 // Self change password
 async function submitChangePassword() {
   pwMsg.value = { type: '', text: '' };
@@ -216,10 +229,18 @@ async function submitChangePassword() {
             <button
               type="button"
               class="px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-              :class="u.is_active ? 'bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'"
+              :class="u.is_active ? 'bg-amber-50 text-amber-800 hover:bg-amber-100' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'"
               @click="toggleUserActive(u)"
             >
               {{ u.is_active ? '禁用' : '启用' }}
+            </button>
+            <button
+              v-if="u.id !== state.user?.id"
+              type="button"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+              @click="deleteUser(u)"
+            >
+              删除
             </button>
           </div>
         </div>

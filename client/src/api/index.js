@@ -113,4 +113,5 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ newPassword }),
     }),
+  deleteUser: (id) => request(`/api/users/${id}`, { method: 'DELETE' }),
 };

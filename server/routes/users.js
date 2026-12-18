@@ -102,4 +102,33 @@ router.post('/:id/reset-password', requireAuth, requireRoles('admin'), (req, res
   res.json({ message: '密码已重置' });
 });
 
+router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {
+  const userId = Number(req.params.id);
+  if (userId === req.user.id) {
+    return res.status(400).json({ error: '不能删除当前正在登录的账号' });
+  }
+
+  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!target) return res.status(404).json({ error: '用户不存在' });
+
+  if (target.role === 'admin') {
+    const otherActiveAdmins = db
+      .prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND is_active = 1 AND id != ?")
+      .get(userId).count;
+    if (otherActiveAdmins === 0) {
+      return res.status(400).json({ error: '系统至少保留一个启用的管理员账号' });
+    }
+  }
+
+  const logCount = db.prepare('SELECT COUNT(*) AS count FROM stock_logs WHERE user_id = ?').get(userId).count;
+  if (logCount > 0) {
+    return res.status(400).json({
+      error: '该账号已有历史出入库操作记录，为保证日志可追溯不可彻底删除，请使用「禁用」功能',
+    });
+  }
+
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+  res.json({ message: '账号已删除' });
+});
+
 export default router;
