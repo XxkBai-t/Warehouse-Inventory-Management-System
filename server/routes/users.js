@@ -5,6 +5,11 @@ import { requireAuth, requireRoles } from '../middleware/auth.js';
 
 const router = express.Router();
 
+function isProtectedAdmin(username) {
+  const protectedAdmin = (process.env.INIT_ADMIN_USER || 'admin').toLowerCase();
+  return String(username || '').toLowerCase() === protectedAdmin;
+}
+
 // Lightweight list for log filters (all authenticated users can see id & name)
 router.get('/options', requireAuth, (req, res) => {
   const users = db
@@ -55,6 +60,10 @@ router.put('/:id', requireAuth, requireRoles('admin'), (req, res) => {
   const target = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!target) return res.status(404).json({ error: '用户不存在' });
 
+  if (isProtectedAdmin(target.username)) {
+    return res.status(403).json({ error: '系统默认管理员账号受保护，不可更改角色、禁用或修改' });
+  }
+
   const { name, role, is_active } = req.body || {};
   const nextName = name !== undefined ? String(name).trim() : target.name;
   const nextRole = role !== undefined ? role : target.role;
@@ -94,8 +103,12 @@ router.post('/:id/reset-password', requireAuth, requireRoles('admin'), (req, res
   if (!newPassword || String(newPassword).length < 6) {
     return res.status(400).json({ error: '新密码不少于 6 位' });
   }
-  const target = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+  const target = db.prepare('SELECT id, username FROM users WHERE id = ?').get(userId);
   if (!target) return res.status(404).json({ error: '用户不存在' });
+
+  if (isProtectedAdmin(target.username) && req.user.id !== target.id) {
+    return res.status(403).json({ error: '无权重置系统默认管理员的密码' });
+  }
 
   const hash = bcrypt.hashSync(String(newPassword), 10);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
@@ -110,6 +123,10 @@ router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {
 
   const target = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!target) return res.status(404).json({ error: '用户不存在' });
+
+  if (isProtectedAdmin(target.username)) {
+    return res.status(403).json({ error: '系统默认管理员账号不可删除' });
+  }
 
   if (target.role === 'admin') {
     const otherActiveAdmins = db

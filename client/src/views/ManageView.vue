@@ -209,7 +209,12 @@ async function submitChangePassword() {
             <div class="text-xs text-slate-400 mt-0.5">当前角色：{{ ROLE_LABELS[u.role] }} · 创建于 {{ u.created_at }}</div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
+          <div v-if="u.username === 'admin'" class="shrink-0">
+            <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 text-slate-500">
+              系统默认管理员
+            </span>
+          </div>
+          <div v-else class="flex flex-wrap items-center gap-2">
             <select
               :value="u.role"
               class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white outline-none"
