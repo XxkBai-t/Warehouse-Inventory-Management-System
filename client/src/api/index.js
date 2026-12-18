@@ -114,4 +114,11 @@ export const api = {
       body: JSON.stringify({ newPassword }),
     }),
   deleteUser: (id) => request(`/api/users/${id}`, { method: 'DELETE' }),
+
+  // Backup
+  getBackupConfig: () => request('/api/backup/config'),
+  saveBackupConfig: (payload) =>
+    request('/api/backup/config', { method: 'PUT', body: JSON.stringify(payload) }),
+  sendBackupNow: () => request('/api/backup/send-now', { method: 'POST' }),
+  downloadBackupUrl: () => `/api/backup/download?token=${encodeURIComponent(getToken())}`,
 };

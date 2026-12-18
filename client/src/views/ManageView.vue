@@ -3,21 +3,42 @@ import { ref, onMounted, watch } from 'vue';
 import {
   Users,
   ShieldCheck,
+  DatabaseBackup,
+  Mail,
+  Download,
+  Send,
   LogOut,
   KeyRound,
 } from 'lucide-vue-next';
 import { api } from '../api/index.js';
 import { useAuth } from '../stores/auth.js';
 
-const { state, isAdmin, roleLabel, logout } = useAuth();
+const { state, isAdmin, isRootAdmin, roleLabel, logout } = useAuth();
 
-const subTab = ref(isAdmin.value ? 'users' : 'account'); // 'users' | 'account'
+const subTab = ref(isAdmin.value ? 'users' : 'account'); // 'users' | 'backup' | 'account'
 
 // --- Users state ---
 const users = ref([]);
 const userForm = ref({ username: '', name: '', password: '', role: 'operator' });
 const userError = ref('');
 const userSuccess = ref('');
+
+// --- Backup state ---
+const backupForm = ref({
+  enabled: true,
+  to: '867934790@qq.com',
+  smtpHost: 'smtp.qq.com',
+  smtpPort: 465,
+  smtpUser: '867934790@qq.com',
+  smtpPass: '',
+  hasSmtpPass: false,
+  scheduleTime: '03:00',
+  lastSentAt: '',
+  lastStatus: '',
+});
+const backupSaving = ref(false);
+const backupSending = ref(false);
+const backupMsg = ref({ type: '', text: '' });
 
 // --- Change password state ---
 const pwForm = ref({ oldPassword: '', newPassword: '' });
@@ -35,8 +56,72 @@ async function fetchUsers() {
   users.value = res.users || [];
 }
 
+async function fetchBackupConfig() {
+  if (!isRootAdmin.value) return;
+  try {
+    const { config } = await api.getBackupConfig();
+    backupForm.value = { ...config, smtpPass: '' };
+  } catch {
+    // ignore
+  }
+}
+
+async function saveBackupConfig() {
+  backupSaving.value = true;
+  backupMsg.value = { type: '', text: '' };
+  try {
+    const { config, message } = await api.saveBackupConfig({
+      enabled: backupForm.value.enabled,
+      to: backupForm.value.to,
+      smtpHost: backupForm.value.smtpHost,
+      smtpPort: backupForm.value.smtpPort,
+      smtpUser: backupForm.value.smtpUser,
+      smtpPass: backupForm.value.smtpPass,
+      scheduleTime: backupForm.value.scheduleTime,
+    });
+    backupForm.value = { ...config, smtpPass: '' };
+    backupMsg.value = { type: 'ok', text: message || '配置已保存' };
+  } catch (err) {
+    backupMsg.value = { type: 'err', text: err.message || '保存失败' };
+  } finally {
+    backupSaving.value = false;
+  }
+}
+
+async function sendBackupNow() {
+  backupSending.value = true;
+  backupMsg.value = { type: '', text: '' };
+  try {
+    // Save unsaved form fields first if user typed smtpPass
+    if (backupForm.value.smtpPass.trim()) {
+      await api.saveBackupConfig({
+        enabled: backupForm.value.enabled,
+        to: backupForm.value.to,
+        smtpHost: backupForm.value.smtpHost,
+        smtpPort: backupForm.value.smtpPort,
+        smtpUser: backupForm.value.smtpUser,
+        smtpPass: backupForm.value.smtpPass,
+        scheduleTime: backupForm.value.scheduleTime,
+      });
+    }
+    const { message, config } = await api.sendBackupNow();
+    backupForm.value = { ...config, smtpPass: '' };
+    backupMsg.value = { type: 'ok', text: message || '备份邮件发送成功' };
+  } catch (err) {
+    backupMsg.value = { type: 'err', text: err.message || '发送失败' };
+    await fetchBackupConfig();
+  } finally {
+    backupSending.value = false;
+  }
+}
+
+function downloadBackup() {
+  window.open(api.downloadBackupUrl(), '_blank');
+}
+
 watch(subTab, (tab) => {
   if (tab === 'users' && isAdmin.value) fetchUsers();
+  if (tab === 'backup' && isRootAdmin.value) fetchBackupConfig();
 });
 
 onMounted(() => {
@@ -134,6 +219,16 @@ async function submitChangePassword() {
       >
         <Users class="w-4 h-4" />
         账号与权限
+      </button>
+      <button
+        v-if="isRootAdmin"
+        type="button"
+        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium shrink-0 transition cursor-pointer"
+        :class="subTab === 'backup' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'"
+        @click="subTab = 'backup'"
+      >
+        <DatabaseBackup class="w-4 h-4" />
+        数据备份
       </button>
       <button
         type="button"
@@ -252,7 +347,141 @@ async function submitChangePassword() {
       </div>
     </div>
 
-    <!-- 2. Account Settings -->
+    <!-- 2. Data Backup (Root Admin only) -->
+    <div v-if="subTab === 'backup' && isRootAdmin" class="space-y-4 max-w-2xl">
+      <!-- Local Download Card -->
+      <div class="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="text-sm font-semibold text-slate-900">手动下载整库快照</div>
+          <p class="text-xs text-slate-500 mt-0.5">
+            立即导出完整 SQLite 数据库文件（含全部货品、库存、账号与操作日志），保存到本地留底。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold bg-slate-800 text-white hover:bg-slate-700 cursor-pointer shrink-0"
+          @click="downloadBackup"
+        >
+          <Download class="w-4 h-4" />
+          下载 .db 备份
+        </button>
+      </div>
+
+      <!-- Scheduled Email Backup Card -->
+      <div class="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <Mail class="w-4 h-4 text-blue-600" />
+            <h3 class="text-sm font-semibold text-slate-900">每日定时邮件自动备份</h3>
+          </div>
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input v-model="backupForm.enabled" type="checkbox" class="w-4 h-4 accent-blue-600 rounded" />
+            <span>启用每日自动发送</span>
+          </label>
+        </div>
+
+        <div
+          v-if="backupMsg.text"
+          class="text-xs px-3.5 py-2.5 rounded-xl border"
+          :class="
+            backupMsg.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-rose-50 text-rose-700 border-rose-200'
+          "
+        >
+          {{ backupMsg.text }}
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">收件邮箱</label>
+            <input
+              v-model="backupForm.to"
+              type="email"
+              placeholder="867934790@qq.com"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">每日发送时间</label>
+            <input
+              v-model="backupForm.scheduleTime"
+              type="time"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">发件邮箱（QQ 邮箱可与收件邮箱相同）</label>
+            <input
+              v-model="backupForm.smtpUser"
+              type="email"
+              placeholder="867934790@qq.com"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">
+              QQ 邮箱 SMTP 授权码
+              <span v-if="backupForm.hasSmtpPass" class="text-emerald-600 font-normal">（已配置，留空则不修改）</span>
+              <span v-else class="text-rose-500 font-normal">（必填）</span>
+            </label>
+            <input
+              v-model="backupForm.smtpPass"
+              type="password"
+              :placeholder="backupForm.hasSmtpPass ? '已保存授权码，如需更换请重新输入' : '请输入 16 位 QQ 邮箱 SMTP 授权码'"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">SMTP 服务器</label>
+            <input
+              v-model="backupForm.smtpHost"
+              type="text"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">SMTP 端口（SSL 默认 465）</label>
+            <input
+              v-model.number="backupForm.smtpPort"
+              type="number"
+              class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+            />
+          </div>
+        </div>
+
+        <div class="bg-blue-50/70 border border-blue-100 rounded-xl p-3 text-xs text-blue-900 leading-relaxed">
+          <strong>如何获取 QQ 邮箱授权码：</strong>登录网页版 QQ 邮箱 → 右上角「设置」→「账号与安全 / 账户」→ 找到「POP3/IMAP/SMTP 服务」→ 开启「POP3/SMTP 服务」并按提示发短信，即可获得 16 位授权码（<strong>不是</strong> QQ 登录密码）。
+        </div>
+
+        <div v-if="backupForm.lastStatus || backupForm.lastSentAt" class="text-xs text-slate-500 bg-slate-50 px-3.5 py-2.5 rounded-xl space-y-0.5">
+          <div v-if="backupForm.lastSentAt">上次成功发送：<strong>{{ backupForm.lastSentAt }}</strong></div>
+          <div v-if="backupForm.lastStatus">最近状态：{{ backupForm.lastStatus }}</div>
+        </div>
+
+        <div class="flex flex-wrap gap-2.5 pt-1">
+          <button
+            type="button"
+            :disabled="backupSaving"
+            class="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+            @click="saveBackupConfig"
+          >
+            {{ backupSaving ? '保存中...' : '保存配置' }}
+          </button>
+          <button
+            type="button"
+            :disabled="backupSending"
+            class="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+            @click="sendBackupNow"
+          >
+            <Send class="w-4 h-4" />
+            {{ backupSending ? '发送中...' : '立即发送测试备份' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. Account Settings -->
     <div v-if="subTab === 'account' || !isAdmin" class="space-y-4 max-w-lg">
       <div class="bg-white rounded-2xl border border-slate-200/80 p-5 flex items-center justify-between">
         <div>

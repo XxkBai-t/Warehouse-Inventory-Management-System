@@ -9,6 +9,7 @@ const state = reactive({
 export function useAuth() {
   const isLoggedIn = computed(() => !!state.user);
   const isAdmin = computed(() => state.user?.role === 'admin');
+  const isRootAdmin = computed(() => state.user?.role === 'admin' && state.user?.username === 'admin');
   const canOperate = computed(() => ['admin', 'operator'].includes(state.user?.role));
 
   const roleLabel = computed(() => {
@@ -53,6 +54,7 @@ export function useAuth() {
     state,
     isLoggedIn,
     isAdmin,
+    isRootAdmin,
     canOperate,
     roleLabel,
     init,

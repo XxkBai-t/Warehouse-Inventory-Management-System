@@ -70,6 +70,11 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+  );
+
   CREATE INDEX IF NOT EXISTS idx_items_category ON items(category_id);
   CREATE INDEX IF NOT EXISTS idx_items_archived ON items(is_archived);
   CREATE INDEX IF NOT EXISTS idx_logs_item ON stock_logs(item_id);
@@ -99,6 +104,36 @@ export function nowLocalString() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+export function getSetting(key, defaultValue = '') {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : defaultValue;
+}
+
+export function setSetting(key, value) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, String(value ?? ''));
+}
+
+function ensureInitialSettings() {
+  const defaults = {
+    backup_email_enabled: '1',
+    backup_email_to: process.env.BACKUP_EMAIL_TO || '867934790@qq.com',
+    backup_smtp_host: process.env.BACKUP_SMTP_HOST || 'smtp.qq.com',
+    backup_smtp_port: process.env.BACKUP_SMTP_PORT || '465',
+    backup_smtp_user: process.env.BACKUP_SMTP_USER || '867934790@qq.com',
+    backup_smtp_pass: process.env.BACKUP_SMTP_PASS || '',
+    backup_schedule_time: process.env.BACKUP_SCHEDULE_TIME || '03:00',
+    backup_last_sent_at: '',
+    backup_last_sent_date: '',
+    backup_last_status: '',
+  };
+  const insert = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [k, v] of Object.entries(defaults)) {
+    insert.run(k, String(v));
+  }
+}
+
 function ensureInitialAdmin() {
   const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
   if (userCount > 0) return;
@@ -113,3 +148,4 @@ function ensureInitialAdmin() {
 }
 
 ensureInitialAdmin();
+ensureInitialSettings();

@@ -9,6 +9,8 @@ import userRoutes from './routes/users.js';
 import itemRoutes from './routes/items.js';
 import stockRoutes from './routes/stock.js';
 import statsRoutes from './routes/stats.js';
+import backupRoutes from './routes/backup.js';
+import { startBackupScheduler } from './services/backup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +35,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/items', itemRoutes);
 app.use('/api/stock', stockRoutes);
 app.use('/api/stats', statsRoutes);
+app.use('/api/backup', backupRoutes);
 
 // Serve built frontend in production
 const clientDist = path.resolve(__dirname, '../client/dist');
@@ -51,4 +54,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Warehouse Inventory Server running at http://localhost:${PORT}`);
+  startBackupScheduler();
 });

@@ -73,3 +73,15 @@ export function requireRoles(...roles) {
     next();
   };
 }
+
+export function isRootAdmin(user) {
+  const rootUser = (process.env.INIT_ADMIN_USER || 'admin').toLowerCase();
+  return !!user && user.role === 'admin' && String(user.username || '').toLowerCase() === rootUser;
+}
+
+export function requireRootAdmin(req, res, next) {
+  if (!isRootAdmin(req.user)) {
+    return res.status(403).json({ error: '仅系统默认管理员可操作数据备份' });
+  }
+  next();
+}
