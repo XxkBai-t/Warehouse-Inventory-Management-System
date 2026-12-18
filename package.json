@@ -1,0 +1,13 @@
+{
+  "name": "warehouse-inventory-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "轻量级仓库库存管理系统（Web / PWA 版）",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  }
+}

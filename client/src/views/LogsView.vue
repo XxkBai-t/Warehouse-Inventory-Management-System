@@ -1,0 +1,230 @@
+<script setup>
+import { ref, onMounted } from 'vue';
+import { RotateCcw, Search } from 'lucide-vue-next';
+import { api } from '../api/index.js';
+import { useAuth } from '../stores/auth.js';
+import ConfirmModal from '../components/ConfirmModal.vue';
+
+const { isAdmin } = useAuth();
+
+const logs = ref([]);
+const logsTotal = ref(0);
+const logsLoading = ref(false);
+const userOptions = ref([]);
+const logFilter = ref({ q: '', actionType: '', userId: '', startDate: '', endDate: '' });
+const revertTarget = ref(null);
+const revertNote = ref('');
+const reverting = ref(false);
+
+const TYPE_BADGES = {
+  in: { label: '入库', cls: 'bg-emerald-100 text-emerald-700' },
+  out: { label: '出库', cls: 'bg-amber-100 text-amber-800' },
+  adjust: { label: '盘点', cls: 'bg-blue-100 text-blue-700' },
+  revert: { label: '冲销', cls: 'bg-rose-100 text-rose-700' },
+};
+
+async function fetchLogs() {
+  logsLoading.value = true;
+  try {
+    const res = await api.getLogs(logFilter.value);
+    logs.value = res.logs || [];
+    logsTotal.value = res.total || 0;
+  } finally {
+    logsLoading.value = false;
+  }
+}
+
+async function fetchUserOptions() {
+  try {
+    const res = await api.getUserOptions();
+    userOptions.value = res.users || [];
+  } catch {
+    // ignore
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([fetchUserOptions(), fetchLogs()]);
+});
+
+function openRevert(log) {
+  revertTarget.value = log;
+  revertNote.value = '';
+}
+
+async function confirmRevert() {
+  if (!revertTarget.value) return;
+  reverting.value = true;
+  try {
+    await api.revertLog(revertTarget.value.id, revertNote.value);
+    revertTarget.value = null;
+    await fetchLogs();
+  } catch (err) {
+    alert(err.message || '冲销失败');
+  } finally {
+    reverting.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-4">
+    <div>
+      <h2 class="text-lg sm:text-xl font-bold text-slate-900">操作日志</h2>
+      <p class="text-xs text-slate-500 mt-0.5">完整记录每一笔入库、出库、盘点与冲销流水，支持多条件追溯</p>
+    </div>
+
+    <!-- Filters -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+      <div class="relative">
+        <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          v-model="logFilter.q"
+          type="search"
+          placeholder="货品名 / 备注 / 批次号"
+          class="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white outline-none"
+          @keyup.enter="fetchLogs"
+        />
+      </div>
+      <select
+        v-model="logFilter.actionType"
+        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+        @change="fetchLogs"
+      >
+        <option value="">全部操作类型</option>
+        <option value="in">入库</option>
+        <option value="out">出库</option>
+        <option value="adjust">盘点</option>
+        <option value="revert">冲销</option>
+      </select>
+      <select
+        v-model="logFilter.userId"
+        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+        @change="fetchLogs"
+      >
+        <option value="">全部操作人</option>
+        <option v-for="u in userOptions" :key="u.id" :value="u.id">{{ u.name }}</option>
+      </select>
+      <input
+        v-model="logFilter.startDate"
+        type="date"
+        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+        @change="fetchLogs"
+      />
+      <div class="flex gap-2">
+        <input
+          v-model="logFilter.endDate"
+          type="date"
+          class="flex-1 px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+          @change="fetchLogs"
+        />
+        <button
+          type="button"
+          class="px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-medium hover:bg-slate-700 cursor-pointer shrink-0"
+          @click="fetchLogs"
+        >
+          筛选
+        </button>
+      </div>
+    </div>
+
+    <div class="text-xs text-slate-400 px-1">共 {{ logsTotal }} 条操作记录（展示最近 {{ logs.length }} 条）</div>
+
+    <div v-if="logsLoading" class="py-10 text-center text-sm text-slate-400">正在加载日志...</div>
+    <div
+      v-else-if="logs.length === 0"
+      class="py-12 text-center bg-white rounded-2xl border border-slate-200/80 text-sm text-slate-400"
+    >
+      暂无符合条件的操作日志
+    </div>
+    <div v-else class="space-y-2.5">
+      <div
+        v-for="log in logs"
+        :key="log.id"
+        class="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4"
+        :class="log.reverted_by_id ? 'opacity-65' : ''"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span
+                class="px-2 py-0.5 rounded-md text-xs font-semibold"
+                :class="TYPE_BADGES[log.action_type]?.cls || 'bg-slate-100 text-slate-600'"
+              >
+                {{ TYPE_BADGES[log.action_type]?.label || log.action_type }}
+              </span>
+              <span class="text-sm font-semibold text-slate-900">{{ log.item_name }}</span>
+              <span
+                v-if="log.reverted_by_id"
+                class="text-[11px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600"
+              >
+                已冲销
+              </span>
+            </div>
+            <div class="text-xs text-slate-500 mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+              <span>操作人：<strong>{{ log.operator_name }}</strong></span>
+              <span>原因：{{ log.reason || '-' }}</span>
+              <span>时间：{{ log.created_at }}</span>
+              <span v-if="log.batch_no" class="text-slate-400">批次：{{ log.batch_no }}</span>
+            </div>
+            <div v-if="log.note" class="text-xs text-slate-600 mt-1 bg-slate-50 px-2.5 py-1.5 rounded-lg inline-block">
+              备注：{{ log.note }}
+            </div>
+          </div>
+
+          <div class="text-right shrink-0">
+            <div
+              class="text-base font-bold"
+              :class="log.delta > 0 ? 'text-emerald-600' : 'text-amber-600'"
+            >
+              {{ log.delta > 0 ? '+' : '' }}{{ log.delta }} 件
+            </div>
+            <div class="text-xs text-slate-500 mt-0.5">
+              {{ log.before_stock }} → <strong>{{ log.after_stock }}</strong> 件
+            </div>
+            <button
+              v-if="isAdmin && log.action_type !== 'revert' && !log.reverted_by_id"
+              type="button"
+              class="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 cursor-pointer"
+              @click="openRevert(log)"
+            >
+              <RotateCcw class="w-3 h-3" />
+              撤销冲销
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Revert Confirm Modal -->
+    <ConfirmModal
+      :open="!!revertTarget"
+      title="确认撤销/冲销该条记录"
+      confirm-text="确认冲销"
+      confirm-class="bg-rose-600 hover:bg-rose-700 text-white"
+      :loading="reverting"
+      @cancel="revertTarget = null"
+      @confirm="confirmRevert"
+    >
+      <div v-if="revertTarget" class="space-y-3">
+        <p class="text-slate-600">
+          系统不会删除原历史流水，而是自动生成一条反向红冲记录，并将库存恢复对应件数：
+        </p>
+        <div class="bg-slate-50 rounded-xl p-3 text-xs space-y-1">
+          <div>货品：<strong>{{ revertTarget.item_name }}</strong></div>
+          <div>原变动：<strong>{{ revertTarget.delta > 0 ? '+' : '' }}{{ revertTarget.delta }} 件</strong></div>
+          <div>冲销后预计变动：<strong class="text-rose-600">{{ -revertTarget.delta > 0 ? '+' : '' }}{{ -revertTarget.delta }} 件</strong></div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">冲销原因（选填）</label>
+          <input
+            v-model="revertNote"
+            type="text"
+            placeholder="例如：数量录错、重复入库"
+            class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 outline-none focus:border-blue-500"
+          />
+        </div>
+      </div>
+    </ConfirmModal>
+  </div>
+</template>

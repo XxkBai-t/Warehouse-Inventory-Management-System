@@ -1,0 +1,13 @@
+services:
+  warehouse:
+    build: .
+    container_name: warehouse-inventory
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - JWT_SECRET=change-this-to-a-long-random-secret
+    volumes:
+      - ./data:/app/server/data
+      - ./uploads:/app/server/uploads

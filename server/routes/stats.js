@@ -1,0 +1,214 @@
+import express from 'express';
+import ExcelJS from 'exceljs';
+import { db } from '../db.js';
+import { requireAuth } from '../middleware/auth.js';
+
+const router = express.Router();
+
+function getDateRange(period) {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmtDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const end = fmtDate(now);
+  const startObj = new Date(now);
+  if (period === 'day') {
+    // today
+  } else if (period === 'month') {
+    startObj.setDate(startObj.getDate() - 29);
+  } else {
+    // default week (last 7 days)
+    startObj.setDate(startObj.getDate() - 6);
+  }
+  return { startDate: fmtDate(startObj), endDate: end };
+}
+
+router.get('/summary', requireAuth, (req, res) => {
+  const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'week';
+  const fallback = getDateRange(period);
+  const startDate = req.query.startDate || fallback.startDate;
+  const endDate = req.query.endDate || fallback.endDate;
+
+  const startStr = `${startDate} 00:00:00`;
+  const endStr = `${endDate} 23:59:59`;
+
+  const totals = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS total_in,
+         COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS total_out,
+         COALESCE(SUM(delta), 0) AS net_change,
+         COUNT(*) AS operation_count
+       FROM stock_logs
+       WHERE created_at BETWEEN ? AND ?`
+    )
+    .get(startStr, endStr);
+
+  const daily = db
+    .prepare(
+      `SELECT
+         substr(created_at, 1, 10) AS day,
+         COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS in_qty,
+         COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(delta), 0) AS net_qty
+       FROM stock_logs
+       WHERE created_at BETWEEN ? AND ?
+       GROUP BY substr(created_at, 1, 10)
+       ORDER BY day ASC`
+    )
+    .all(startStr, endStr);
+
+  const ranking = db
+    .prepare(
+      `SELECT
+         i.id AS item_id,
+         i.name AS item_name,
+         i.spec AS item_spec,
+         i.stock AS current_stock,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(ABS(l.delta)), 0) AS total_moved
+       FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
+       WHERE l.created_at BETWEEN ? AND ?
+       GROUP BY i.id
+       ORDER BY total_moved DESC
+       LIMIT 15`
+    )
+    .all(startStr, endStr);
+
+  const inventoryOverview = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS active_items,
+         COALESCE(SUM(stock), 0) AS total_stock,
+         SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END) AS low_stock_count
+       FROM items
+       WHERE is_archived = 0`
+    )
+    .get();
+
+  res.json({
+    period,
+    startDate,
+    endDate,
+    totals,
+    daily,
+    ranking,
+    inventoryOverview,
+  });
+});
+
+// Export current inventory to Excel
+router.get('/export/inventory', requireAuth, async (req, res) => {
+  const items = db
+    .prepare(
+      `SELECT
+         i.id, i.name, i.spec, i.unit, i.stock, i.min_stock, i.is_archived, i.updated_at
+       FROM items i
+       WHERE i.is_archived = 0
+       ORDER BY (CASE WHEN i.stock < i.min_stock THEN 0 ELSE 1 END) ASC, i.id ASC`
+    )
+    .all();
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('当前库存汇总');
+
+  sheet.columns = [
+    { header: '货品编号', key: 'id', width: 10 },
+    { header: '货品名称', key: 'name', width: 24 },
+    { header: '规格/型号', key: 'spec', width: 20 },
+    { header: '当前库存', key: 'stock', width: 12 },
+    { header: '单位', key: 'unit', width: 8 },
+    { header: '预警阈值', key: 'min_stock', width: 12 },
+    { header: '库存状态', key: 'status', width: 12 },
+    { header: '最近更新时间', key: 'updated_at', width: 20 },
+  ];
+
+  sheet.getRow(1).font = { bold: true };
+  for (const item of items) {
+    const row = sheet.addRow({
+      ...item,
+      status: item.stock < item.min_stock ? '低库存预警' : '正常',
+    });
+    if (item.stock < item.min_stock) {
+      row.getCell('status').font = { color: { argb: 'FFDC2626' }, bold: true };
+      row.getCell('stock').font = { color: { argb: 'FFDC2626' }, bold: true };
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const filename = encodeURIComponent(`库存汇总_${today}.xlsx`);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+  await workbook.xlsx.write(res);
+  res.end();
+});
+
+// Export stock logs to Excel
+router.get('/export/logs', requireAuth, async (req, res) => {
+  const { startDate = '', endDate = '' } = req.query;
+  const conditions = [];
+  const params = [];
+
+  if (startDate) {
+    conditions.push('l.created_at >= ?');
+    params.push(`${startDate} 00:00:00`);
+  }
+  if (endDate) {
+    conditions.push('l.created_at <= ?');
+    params.push(`${endDate} 23:59:59`);
+  }
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const logs = db
+    .prepare(
+      `SELECT
+         l.id, l.created_at, l.batch_no, u.name AS operator_name,
+         l.action_type, l.reason, i.name AS item_name,
+         l.delta, l.before_stock, l.after_stock, i.unit, l.note
+       FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
+       JOIN users u ON l.user_id = u.id
+       ${whereClause}
+       ORDER BY l.created_at DESC, l.id DESC`
+    )
+    .all(...params);
+
+  const typeMap = { in: '入库', out: '出库', adjust: '盘点', revert: '冲销' };
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('出入库流水明细');
+
+  sheet.columns = [
+    { header: '流水号', key: 'id', width: 10 },
+    { header: '操作时间', key: 'created_at', width: 20 },
+    { header: '批次号', key: 'batch_no', width: 22 },
+    { header: '操作人', key: 'operator_name', width: 12 },
+    { header: '操作类型', key: 'type_label', width: 10 },
+    { header: '原因标签', key: 'reason', width: 14 },
+    { header: '货品名称', key: 'item_name', width: 24 },
+    { header: '变动数量', key: 'delta', width: 12 },
+    { header: '变动前库存', key: 'before_stock', width: 12 },
+    { header: '变动后库存', key: 'after_stock', width: 12 },
+    { header: '单位', key: 'unit', width: 8 },
+    { header: '备注', key: 'note', width: 28 },
+  ];
+
+  sheet.getRow(1).font = { bold: true };
+  for (const log of logs) {
+    sheet.addRow({
+      ...log,
+      type_label: typeMap[log.action_type] || log.action_type,
+    });
+  }
+
+  const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
+  const filename = encodeURIComponent(`出入库流水_${tag}.xlsx`);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+  await workbook.xlsx.write(res);
+  res.end();
+});
+
+export default router;
