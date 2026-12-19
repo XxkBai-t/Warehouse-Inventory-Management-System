@@ -240,6 +240,10 @@ async function handleSubmit() {
           <span class="text-slate-500">货品名称</span>
           <span class="font-semibold text-slate-900">{{ item.name }}</span>
         </div>
+        <div v-if="item.spec" class="flex justify-between py-1 border-b border-slate-100">
+          <span class="text-slate-500">规格 / 型号</span>
+          <span class="font-medium text-slate-800">{{ item.spec }}</span>
+        </div>
         <div class="flex justify-between py-1 border-b border-slate-100">
           <span class="text-slate-500">操作类型</span>
           <span class="font-medium" :class="isIn ? 'text-emerald-600' : 'text-amber-600'">

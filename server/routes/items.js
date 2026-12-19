@@ -96,6 +96,19 @@ router.post('/', requireAuth, requireRoles('admin', 'operator'), (req, res) => {
   const cleanName = String(name || '').trim();
   if (!cleanName) return res.status(400).json({ error: '货品名称不能为空' });
 
+  const cleanSpec = String(spec || '').trim();
+  const dup = db
+    .prepare('SELECT id, is_archived FROM items WHERE name = ? AND spec = ? LIMIT 1')
+    .get(cleanName, cleanSpec);
+  if (dup) {
+    const label = cleanSpec ? `「${cleanName}（${cleanSpec}）」` : `「${cleanName}」`;
+    return res.status(409).json({
+      error: dup.is_archived
+        ? `货品${label}已存在于停用列表中，可直接恢复启用`
+        : `货品${label}已存在，请勿重复创建`,
+    });
+  }
+
   const initStock = Math.max(0, Math.floor(Number(stock) || 0));
   const minThreshold = Math.max(0, Math.floor(Number(min_stock) || 0));
 
@@ -106,7 +119,7 @@ router.post('/', requireAuth, requireRoles('admin', 'operator'), (req, res) => {
         `INSERT INTO items (name, category_id, spec, image_url, unit, stock, min_stock, is_archived, created_at, updated_at)
          VALUES (?, NULL, ?, ?, '件', ?, ?, 0, ?, ?)`
       )
-      .run(cleanName, String(spec || '').trim(), String(image_url || '').trim(), initStock, minThreshold, now, now);
+      .run(cleanName, cleanSpec, String(image_url || '').trim(), initStock, minThreshold, now, now);
 
     const itemId = Number(info.lastInsertRowid);
 
@@ -133,6 +146,18 @@ router.put('/:id', requireAuth, requireRoles('admin', 'operator'), (req, res) =>
   if (!nextName) return res.status(400).json({ error: '货品名称不能为空' });
 
   const nextSpec = spec !== undefined ? String(spec).trim() : existing.spec;
+  const dup = db
+    .prepare('SELECT id, is_archived FROM items WHERE name = ? AND spec = ? AND id != ? LIMIT 1')
+    .get(nextName, nextSpec, id);
+  if (dup) {
+    const label = nextSpec ? `「${nextName}（${nextSpec}）」` : `「${nextName}」`;
+    return res.status(409).json({
+      error: dup.is_archived
+        ? `停用列表中已存在货品${label}`
+        : `已存在相同名称和规格的货品${label}`,
+    });
+  }
+
   const nextImg = image_url !== undefined ? String(image_url).trim() : existing.image_url;
   const nextMin = min_stock !== undefined ? Math.max(0, Math.floor(Number(min_stock) || 0)) : existing.min_stock;
 

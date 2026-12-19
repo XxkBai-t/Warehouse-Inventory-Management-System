@@ -7,6 +7,10 @@ const router = express.Router();
 const IN_REASONS = ['采购入库', '退货入库', '其他入库'];
 const OUT_REASONS = ['销售出库', '内部领用', '报损出库', '其他出库'];
 
+function formatItemLabel(item) {
+  return item.spec ? `${item.name}（${item.spec}）` : item.name;
+}
+
 function makeBatchNo(prefix) {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -46,13 +50,13 @@ router.post('/operate', requireAuth, requireRoles('admin', 'operator'), (req, re
 
         const item = db.prepare('SELECT * FROM items WHERE id = ?').get(itemId);
         if (!item) throw new Error(`货品不存在 (ID: ${itemId})`);
-        if (item.is_archived) throw new Error(`货品「${item.name}」已归档，无法出入库`);
+        if (item.is_archived) throw new Error(`货品「${formatItemLabel(item)}」已归档，无法出入库`);
 
         const delta = action_type === 'in' ? qty : -qty;
         const afterStock = item.stock + delta;
 
         if (afterStock < 0) {
-          throw new Error(`货品「${item.name}」库存不足：当前仅剩 ${item.stock} 件，无法出库 ${qty} 件`);
+          throw new Error(`货品「${formatItemLabel(item)}」库存不足：当前仅剩 ${item.stock} 件，无法出库 ${qty} 件`);
         }
 
         db.prepare('UPDATE items SET stock = ?, updated_at = ? WHERE id = ?').run(afterStock, now, itemId);
@@ -109,7 +113,7 @@ router.post('/adjust', requireAuth, requireRoles('admin'), (req, res) => {
 
         const item = db.prepare('SELECT * FROM items WHERE id = ?').get(itemId);
         if (!item) throw new Error(`货品不存在 (ID: ${itemId})`);
-        if (item.is_archived) throw new Error(`货品「${item.name}」已归档，无法盘点`);
+        if (item.is_archived) throw new Error(`货品「${formatItemLabel(item)}」已归档，无法盘点`);
 
         const delta = actualStock - item.stock;
         if (delta === 0) continue;
@@ -171,7 +175,7 @@ router.post('/revert/:logId', requireAuth, requireRoles('admin'), (req, res) => 
       const reverseDelta = -orig.delta;
       const afterStock = item.stock + reverseDelta;
       if (afterStock < 0) {
-        throw new Error(`无法冲销：冲销后「${item.name}」库存将为 ${afterStock} 件（禁止负库存）`);
+        throw new Error(`无法冲销：冲销后「${formatItemLabel(item)}」库存将为 ${afterStock} 件（禁止负库存）`);
       }
 
       const now = nowLocalString();
@@ -231,9 +235,9 @@ router.get('/logs', requireAuth, (req, res) => {
     params.push(actionType);
   }
   if (String(q).trim()) {
-    conditions.push('(i.name LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
+    conditions.push('(i.name LIKE ? OR i.spec LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
     const like = `%${String(q).trim()}%`;
-    params.push(like, like, like, like);
+    params.push(like, like, like, like, like);
   }
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';

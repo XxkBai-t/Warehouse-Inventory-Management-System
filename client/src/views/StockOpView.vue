@@ -97,6 +97,10 @@ function updateValue(itemId, val) {
   };
 }
 
+function formatItemLabel(item) {
+  return item.spec ? `${item.name}（${item.spec}）` : item.name;
+}
+
 function validateAndOpenConfirm() {
   error.value = '';
   successMsg.value = '';
@@ -108,18 +112,18 @@ function validateAndOpenConfirm() {
   if (mode.value === 'out') {
     for (const row of selectedList.value) {
       if (row.value <= 0) {
-        error.value = `货品「${row.item.name}」的出库数量必须大于 0`;
+        error.value = `货品「${formatItemLabel(row.item)}」的出库数量必须大于 0`;
         return;
       }
       if (row.value > row.item.stock) {
-        error.value = `货品「${row.item.name}」库存不足：当前仅剩 ${row.item.stock} 件`;
+        error.value = `货品「${formatItemLabel(row.item)}」库存不足：当前仅剩 ${row.item.stock} 件`;
         return;
       }
     }
   } else if (mode.value === 'in') {
     for (const row of selectedList.value) {
       if (row.value <= 0) {
-        error.value = `货品「${row.item.name}」的入库数量必须大于 0`;
+        error.value = `货品「${formatItemLabel(row.item)}」的入库数量必须大于 0`;
         return;
       }
     }
@@ -399,7 +403,10 @@ async function handleSubmit() {
             class="px-3 py-2.5 flex items-center justify-between text-sm bg-slate-50/50"
           >
             <div>
-              <div class="font-medium text-slate-900">{{ row.item.name }}</div>
+              <div class="font-medium text-slate-900">
+                {{ row.item.name }}
+                <span v-if="row.item.spec" class="text-xs font-normal text-slate-400 ml-1">{{ row.item.spec }}</span>
+              </div>
               <div class="text-xs text-slate-500">
                 当前 {{ row.item.stock }} 件 →
                 <template v-if="mode === 'in'">{{ row.item.stock + row.value }} 件</template>

@@ -164,7 +164,7 @@ router.get('/export/logs', requireAuth, async (req, res) => {
     .prepare(
       `SELECT
          l.id, l.created_at, l.batch_no, u.name AS operator_name,
-         l.action_type, l.reason, i.name AS item_name,
+         l.action_type, l.reason, i.name AS item_name, i.spec AS item_spec,
          l.delta, l.before_stock, l.after_stock, i.unit, l.note
        FROM stock_logs l
        JOIN items i ON l.item_id = i.id
@@ -187,6 +187,7 @@ router.get('/export/logs', requireAuth, async (req, res) => {
     { header: '操作类型', key: 'type_label', width: 10 },
     { header: '原因标签', key: 'reason', width: 14 },
     { header: '货品名称', key: 'item_name', width: 24 },
+    { header: '规格/型号', key: 'item_spec', width: 20 },
     { header: '变动数量', key: 'delta', width: 12 },
     { header: '变动前库存', key: 'before_stock', width: 12 },
     { header: '变动后库存', key: 'after_stock', width: 12 },

@@ -88,9 +88,13 @@ function openEdit(item) {
   itemForm.value = { open: true, item };
 }
 
+function formatItemLabel(item) {
+  return item.spec ? `${item.name}（${item.spec}）` : item.name;
+}
+
 async function disableItem(item) {
   const ok = window.confirm(
-    `确定停用「${item.name}」吗？停用后将移至本页下方的「停用货品」区域，不再参与正常出入库，历史日志完整保留。`
+    `确定停用「${formatItemLabel(item)}」吗？停用后将移至本页下方的「停用货品」区域，不再参与正常出入库，历史日志完整保留。`
   );
   if (!ok) return;
   try {
@@ -102,7 +106,7 @@ async function disableItem(item) {
 }
 
 async function restoreItem(item) {
-  const ok = window.confirm(`确定恢复启用「${item.name}」吗？恢复后将重新出现在上方正常库存列表中。`);
+  const ok = window.confirm(`确定恢复启用「${formatItemLabel(item)}」吗？恢复后将重新出现在上方正常库存列表中。`);
   if (!ok) return;
   try {
     await api.archiveItem(item.id, false);
@@ -114,7 +118,7 @@ async function restoreItem(item) {
 
 async function deleteItem(item) {
   const ok = window.confirm(
-    `确定要彻底删除「${item.name}」吗？\n\n警告：彻底删除将同时清除该货品的全部历史出入库、盘点与冲销记录，并同步影响对应日期的统计报表数据，且删除后无法恢复！\n\n如仅需暂停使用并保留历史数据，请取消并保持「停用」状态。`
+    `确定要彻底删除「${formatItemLabel(item)}」吗？\n\n警告：彻底删除将同时清除该货品的全部历史出入库、盘点与冲销记录，并同步影响对应日期的统计报表数据，且删除后无法恢复！\n\n如仅需暂停使用并保留历史数据，请取消并保持「停用」状态。`
   );
   if (!ok) return;
   try {

@@ -81,7 +81,7 @@ async function confirmRevert() {
         <input
           v-model="logFilter.q"
           type="search"
-          placeholder="货品名 / 备注 / 批次号"
+          placeholder="货品名 / 规格 / 备注 / 批次号"
           class="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 focus:bg-white outline-none"
           @keyup.enter="fetchLogs"
         />
@@ -198,6 +198,7 @@ async function confirmRevert() {
                 {{ TYPE_BADGES[log.action_type]?.label || log.action_type }}
               </span>
               <span class="text-sm font-semibold text-slate-900">{{ log.item_name }}</span>
+              <span v-if="log.item_spec" class="text-xs text-slate-400">{{ log.item_spec }}</span>
               <span
                 v-if="log.reverted_by_id"
                 class="text-[11px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600"
@@ -255,7 +256,10 @@ async function confirmRevert() {
           系统不会删除原历史流水，而是自动生成一条反向红冲记录，并将库存恢复对应件数：
         </p>
         <div class="bg-slate-50 rounded-xl p-3 text-xs space-y-1">
-          <div>货品：<strong>{{ revertTarget.item_name }}</strong></div>
+          <div>
+            货品：<strong>{{ revertTarget.item_name }}</strong>
+            <span v-if="revertTarget.item_spec" class="text-slate-500 ml-1">（{{ revertTarget.item_spec }}）</span>
+          </div>
           <div>原变动：<strong>{{ revertTarget.delta > 0 ? '+' : '' }}{{ revertTarget.delta }} 件</strong></div>
           <div>冲销后预计变动：<strong class="text-rose-600">{{ -revertTarget.delta > 0 ? '+' : '' }}{{ -revertTarget.delta }} 件</strong></div>
         </div>
