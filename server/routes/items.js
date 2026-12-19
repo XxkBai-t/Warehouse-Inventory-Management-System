@@ -156,12 +156,12 @@ router.patch('/:id/archive', requireAuth, requireRoles('admin', 'operator'), (re
   res.json({ message: isArchived ? '货品已归档' : '货品已恢复启用', is_archived: isArchived });
 });
 
-// Permanently delete a disabled item (Admin only, only if no formal stock logs exist)
+// Permanently delete a disabled item along with all its stock logs (Admin only)
 router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {
   const id = Number(req.params.id);
 
   try {
-    const deletedImage = withTransaction(() => {
+    const { deletedImage, deletedLogs } = withTransaction(() => {
       const existing = db.prepare('SELECT * FROM items WHERE id = ?').get(id);
       if (!existing) {
         const e = new Error('货品不存在');
@@ -174,19 +174,15 @@ router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {
         throw e;
       }
 
-      const formalLogCount = db
-        .prepare("SELECT COUNT(*) AS count FROM stock_logs WHERE item_id = ? AND reason != '期初建档'")
-        .get(id).count;
-      if (formalLogCount > 0) {
-        const e = new Error('该货品已有历史出入库/盘点记录，为防止账目断链不可彻底删除，请保持停用状态');
-        e.status = 400;
-        throw e;
-      }
-
-      db.prepare('DELETE FROM stock_logs WHERE item_id = ?').run(id);
+      // Break self-referencing foreign keys (reverted_log_id) before deleting logs
+      db.prepare('UPDATE stock_logs SET reverted_log_id = NULL WHERE item_id = ?').run(id);
+      const logResult = db.prepare('DELETE FROM stock_logs WHERE item_id = ?').run(id);
       db.prepare('DELETE FROM items WHERE id = ?').run(id);
 
-      return existing.image_url || '';
+      return {
+        deletedImage: existing.image_url || '',
+        deletedLogs: Number(logResult.changes || 0),
+      };
     });
 
     if (deletedImage && deletedImage.startsWith('/uploads/')) {
@@ -197,7 +193,7 @@ router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {
       }
     }
 
-    res.json({ message: '货品已彻底删除' });
+    res.json({ message: '货品及其历史记录已彻底删除', deletedLogs });
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message || '删除失败' });
   }

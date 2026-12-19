@@ -118,6 +118,10 @@ function exportInventory() {
 function exportLogs(from = startDate.value, to = endDate.value) {
   window.open(api.exportExcelUrl('logs', { startDate: from, endDate: to }), '_blank');
 }
+
+function exportRanking() {
+  window.open(api.exportExcelUrl('ranking', { startDate: startDate.value, endDate: endDate.value }), '_blank');
+}
 </script>
 
 <template>
@@ -317,13 +321,29 @@ function exportLogs(from = startDate.value, to = endDate.value) {
 
     <!-- Item Movement Ranking -->
     <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-      <div class="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-slate-900">货品流转排行（Top 15）</h3>
-        <span class="text-xs text-slate-400">按期间出入库总量排序</span>
+      <div class="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">
+            货品流转统计
+            <span v-if="data.ranking && data.ranking.length" class="text-xs font-normal text-slate-400 ml-1">
+              （共 {{ data.ranking.length }} 项）
+            </span>
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">按期间出入库总量排序</p>
+        </div>
+        <button
+          v-if="data.ranking && data.ranking.length"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition cursor-pointer shrink-0"
+          @click="exportRanking"
+        >
+          <Download class="w-3.5 h-3.5" />
+          导出流转表
+        </button>
       </div>
 
       <div v-if="!data.ranking || data.ranking.length === 0" class="py-10 text-center text-sm text-slate-400">
-        暂无排行数据
+        暂无货品变动数据
       </div>
       <div v-else class="overflow-x-auto">
         <table class="w-full text-sm text-left">

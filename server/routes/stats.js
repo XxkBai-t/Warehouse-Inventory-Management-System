@@ -72,8 +72,7 @@ router.get('/summary', requireAuth, (req, res) => {
        JOIN items i ON l.item_id = i.id
        WHERE l.created_at BETWEEN ? AND ?
        GROUP BY i.id
-       ORDER BY total_moved DESC
-       LIMIT 15`
+       ORDER BY total_moved DESC, i.id ASC`
     )
     .all(startStr, endStr);
 
@@ -205,6 +204,74 @@ router.get('/export/logs', requireAuth, async (req, res) => {
 
   const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
   const filename = encodeURIComponent(`出入库流水_${tag}.xlsx`);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+  await workbook.xlsx.write(res);
+  res.end();
+});
+
+// Export item movement ranking to Excel
+router.get('/export/ranking', requireAuth, async (req, res) => {
+  const { startDate = '', endDate = '' } = req.query;
+  const conditions = [];
+  const params = [];
+
+  if (startDate) {
+    conditions.push('l.created_at >= ?');
+    params.push(`${startDate} 00:00:00`);
+  }
+  if (endDate) {
+    conditions.push('l.created_at <= ?');
+    params.push(`${endDate} 23:59:59`);
+  }
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const rows = db
+    .prepare(
+      `SELECT
+         i.id AS item_id,
+         i.name AS item_name,
+         i.spec AS item_spec,
+         i.unit AS unit,
+         i.stock AS current_stock,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(l.delta), 0) AS net_qty,
+         COALESCE(SUM(ABS(l.delta)), 0) AS total_moved
+       FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
+       ${whereClause}
+       GROUP BY i.id
+       ORDER BY total_moved DESC, i.id ASC`
+    )
+    .all(...params);
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('货品流转统计');
+
+  sheet.columns = [
+    { header: '序号', key: 'rank', width: 8 },
+    { header: '货品编号', key: 'item_id', width: 10 },
+    { header: '货品名称', key: 'item_name', width: 24 },
+    { header: '规格/型号', key: 'item_spec', width: 20 },
+    { header: '期间入库', key: 'in_qty', width: 12 },
+    { header: '期间出库', key: 'out_qty', width: 12 },
+    { header: '期间净变动', key: 'net_qty', width: 12 },
+    { header: '流转总量', key: 'total_moved', width: 12 },
+    { header: '当前库存', key: 'current_stock', width: 12 },
+    { header: '单位', key: 'unit', width: 8 },
+  ];
+
+  sheet.getRow(1).font = { bold: true };
+  rows.forEach((r, idx) => {
+    sheet.addRow({
+      rank: idx + 1,
+      ...r,
+    });
+  });
+
+  const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
+  const filename = encodeURIComponent(`货品流转统计_${tag}.xlsx`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   await workbook.xlsx.write(res);

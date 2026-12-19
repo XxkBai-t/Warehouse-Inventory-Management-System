@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue';
-import { RotateCcw, Search } from 'lucide-vue-next';
+import { Calendar, RotateCcw, Search, X } from 'lucide-vue-next';
 import { api } from '../api/index.js';
 import { useAuth } from '../stores/auth.js';
 import ConfirmModal from '../components/ConfirmModal.vue';
@@ -75,8 +75,8 @@ async function confirmRevert() {
     </div>
 
     <!-- Filters -->
-    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-      <div class="relative">
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+      <div class="relative lg:col-span-3">
         <Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
         <input
           v-model="logFilter.q"
@@ -88,7 +88,7 @@ async function confirmRevert() {
       </div>
       <select
         v-model="logFilter.actionType"
-        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none lg:col-span-2"
         @change="fetchLogs"
       >
         <option value="">全部操作类型</option>
@@ -99,25 +99,69 @@ async function confirmRevert() {
       </select>
       <select
         v-model="logFilter.userId"
-        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
+        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none lg:col-span-2"
         @change="fetchLogs"
       >
         <option value="">全部操作人</option>
         <option v-for="u in userOptions" :key="u.id" :value="u.id">{{ u.name }}</option>
       </select>
-      <input
-        v-model="logFilter.startDate"
-        type="date"
-        class="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
-        @change="fetchLogs"
-      />
-      <div class="flex gap-2">
-        <input
-          v-model="logFilter.endDate"
-          type="date"
-          class="flex-1 px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-50 outline-none"
-          @change="fetchLogs"
-        />
+      <label class="relative flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus-within:bg-white focus-within:border-blue-500 cursor-pointer lg:col-span-2">
+        <Calendar class="w-4 h-4 text-slate-400 shrink-0" />
+        <span class="text-xs text-slate-500 shrink-0">开始<span class="lg:hidden">日期</span></span>
+        <div class="relative flex-1 min-w-0">
+          <span
+            v-if="!logFilter.startDate"
+            class="pointer-events-none absolute inset-0 flex items-center text-xs sm:text-sm text-slate-400"
+          >
+            请选择
+          </span>
+          <input
+            v-model="logFilter.startDate"
+            type="date"
+            class="w-full text-xs sm:text-sm bg-transparent outline-none cursor-pointer"
+            :class="logFilter.startDate ? 'text-slate-800' : 'text-transparent'"
+            @change="fetchLogs"
+          />
+        </div>
+        <button
+          v-if="logFilter.startDate"
+          type="button"
+          class="p-0.5 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 shrink-0 cursor-pointer"
+          title="清除开始日期"
+          @click.prevent="logFilter.startDate = ''; fetchLogs()"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </label>
+      <div class="flex gap-2 sm:col-span-2 lg:col-span-3">
+        <label class="relative flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus-within:bg-white focus-within:border-blue-500 cursor-pointer">
+          <Calendar class="w-4 h-4 text-slate-400 shrink-0" />
+          <span class="text-xs text-slate-500 shrink-0">结束<span class="lg:hidden">日期</span></span>
+          <div class="relative flex-1 min-w-0">
+            <span
+              v-if="!logFilter.endDate"
+              class="pointer-events-none absolute inset-0 flex items-center text-xs sm:text-sm text-slate-400"
+            >
+              请选择
+            </span>
+            <input
+              v-model="logFilter.endDate"
+              type="date"
+              class="w-full text-xs sm:text-sm bg-transparent outline-none cursor-pointer"
+              :class="logFilter.endDate ? 'text-slate-800' : 'text-transparent'"
+              @change="fetchLogs"
+            />
+          </div>
+          <button
+            v-if="logFilter.endDate"
+            type="button"
+            class="p-0.5 rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 shrink-0 cursor-pointer"
+            title="清除结束日期"
+            @click.prevent="logFilter.endDate = ''; fetchLogs()"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </label>
         <button
           type="button"
           class="px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-medium hover:bg-slate-700 cursor-pointer shrink-0"

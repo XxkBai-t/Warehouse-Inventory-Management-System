@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUpFromLine,
-  Pencil,
   Archive,
   RotateCcw,
   Trash2,
@@ -115,7 +114,7 @@ async function restoreItem(item) {
 
 async function deleteItem(item) {
   const ok = window.confirm(
-    `确定要彻底删除「${item.name}」吗？\n\n注意：删除后无法恢复；仅允许删除从未发生过正式出入库/盘点记录的误建货品。`
+    `确定要彻底删除「${item.name}」吗？\n\n警告：彻底删除将同时清除该货品的全部历史出入库、盘点与冲销记录，并同步影响对应日期的统计报表数据，且删除后无法恢复！\n\n如仅需暂停使用并保留历史数据，请取消并保持「停用」状态。`
   );
   if (!ok) return;
   try {
@@ -270,24 +269,22 @@ async function deleteItem(item) {
               出库
             </button>
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1.5 shrink-0">
             <button
               v-if="!item.is_archived"
               type="button"
-              class="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
-              title="编辑"
+              class="px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200/80 active:scale-[0.98] cursor-pointer"
               @click="openEdit(item)"
             >
-              <Pencil class="w-4 h-4" />
+              编辑
             </button>
             <button
               v-if="canOperate"
               type="button"
-              class="p-2 rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
-              title="停用货品"
+              class="px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98] cursor-pointer"
               @click="disableItem(item)"
             >
-              <Archive class="w-4 h-4" />
+              停用
             </button>
           </div>
         </div>
@@ -375,21 +372,19 @@ async function deleteItem(item) {
                   </button>
                   <button
                     type="button"
-                    class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-                    title="编辑"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200/80 cursor-pointer"
                     @click="openEdit(item)"
                   >
-                    <Pencil class="w-4 h-4" />
+                    编辑
                   </button>
                 </template>
                 <button
                   v-if="canOperate"
                   type="button"
-                  class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-                  title="停用货品"
+                  class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                   @click="disableItem(item)"
                 >
-                  <Archive class="w-4 h-4" />
+                  停用
                 </button>
               </div>
             </td>
