@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import {
   Search,
   Plus,
@@ -29,7 +29,6 @@ const error = ref('');
 
 // Filters
 const q = ref('');
-const lowStockOnly = ref(false);
 
 // Modals
 const quickModal = ref({ open: false, item: null, mode: 'in' });
@@ -38,6 +37,26 @@ const previewImage = ref('');
 
 let searchTimer = null;
 
+const isFiltering = computed(() => Boolean(q.value.trim()));
+
+const filteredSummary = computed(() => {
+  let totalStock = 0;
+  let lowCount = 0;
+  for (const it of items.value) {
+    totalStock += it.stock;
+    if (!it.is_archived && it.stock < it.min_stock) lowCount += 1;
+  }
+  return {
+    count: items.value.length,
+    totalStock,
+    lowCount,
+  };
+});
+
+function clearFilters() {
+  q.value = '';
+}
+
 async function fetchItems() {
   loading.value = true;
   error.value = '';
@@ -45,7 +64,6 @@ async function fetchItems() {
     const reqs = [
       api.getItems({
         q: q.value.trim(),
-        lowStock: lowStockOnly.value ? '1' : '',
         archived: '0',
       }),
     ];
@@ -66,10 +84,6 @@ async function fetchItems() {
 watch(q, () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(fetchItems, 220);
-});
-
-watch(lowStockOnly, () => {
-  fetchItems();
 });
 
 onMounted(() => {
@@ -151,27 +165,6 @@ async function deleteItem(item) {
       </button>
     </div>
 
-    <!-- Low Stock Alert Banner -->
-    <button
-      v-if="summary.low_stock_count > 0"
-      type="button"
-      class="w-full flex items-center justify-between px-4 py-3 rounded-xl border text-left transition cursor-pointer"
-      :class="
-        lowStockOnly
-          ? 'bg-rose-600 text-white border-rose-600'
-          : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/80'
-      "
-      @click="lowStockOnly = !lowStockOnly"
-    >
-      <div class="flex items-center gap-2.5 text-sm font-medium">
-        <AlertTriangle class="w-4 h-4 shrink-0" />
-        <span>当前有 <strong>{{ summary.low_stock_count }}</strong> 种货品低于预警库存</span>
-      </div>
-      <span class="text-xs font-semibold px-2.5 py-1 rounded-full" :class="lowStockOnly ? 'bg-white/20' : 'bg-rose-100'">
-        {{ lowStockOnly ? '查看全部' : '仅看预警' }}
-      </span>
-    </button>
-
     <!-- Search -->
     <div class="relative">
       <Search class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -181,6 +174,34 @@ async function deleteItem(item) {
         placeholder="搜索货品名称或规格..."
         class="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl bg-white border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
       />
+    </div>
+
+    <!-- Live Search Summary Banner -->
+    <div
+      v-if="isFiltering && !loading"
+      class="px-4 py-2.5 rounded-xl bg-blue-50/90 border border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
+        <span>
+          搜索「<strong class="text-blue-700">{{ q.trim() }}</strong>」
+        </span>
+        <span>
+          匹配 <strong class="text-slate-900">{{ filteredSummary.count }}</strong> 项
+        </span>
+        <span>
+          合计库存 <strong class="text-blue-700 text-sm sm:text-base">{{ filteredSummary.totalStock }}</strong> 件
+        </span>
+        <span v-if="filteredSummary.lowCount > 0" class="text-rose-600 font-medium">
+          （含 {{ filteredSummary.lowCount }} 项低库存）
+        </span>
+      </div>
+      <button
+        type="button"
+        class="text-xs font-medium text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer shrink-0"
+        @click="clearFilters"
+      >
+        清空搜索
+      </button>
     </div>
 
     <div v-if="error" class="p-3.5 rounded-xl bg-rose-50 text-rose-700 text-sm border border-rose-200">

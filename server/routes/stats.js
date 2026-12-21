@@ -23,6 +23,85 @@ function getDateRange(period) {
   return { startDate: fmtDate(startObj), endDate: end };
 }
 
+function buildGroupedRanking(rankingRows) {
+  const activeSummaryRows = db
+    .prepare(
+      `SELECT
+         name,
+         COUNT(*) AS active_spec_count,
+         COALESCE(SUM(stock), 0) AS total_stock,
+         MAX(unit) AS unit
+       FROM items
+       WHERE is_archived = 0
+       GROUP BY name`
+    )
+    .all();
+
+  const activeByName = new Map();
+  for (const r of activeSummaryRows) {
+    activeByName.set(r.name, r);
+  }
+
+  const map = new Map();
+  for (const r of rankingRows) {
+    let g = map.get(r.item_name);
+    if (!g) {
+      const activeInfo = activeByName.get(r.item_name);
+      g = {
+        item_name: r.item_name,
+        unit: r.unit || activeInfo?.unit || '件',
+        spec_count: activeInfo ? activeInfo.active_spec_count : 0,
+        moved_spec_count: 0,
+        in_qty: 0,
+        out_qty: 0,
+        net_qty: 0,
+        total_moved: 0,
+        current_stock: activeInfo ? activeInfo.total_stock : 0,
+        _fallback_stock: 0,
+        _has_active: Boolean(activeInfo),
+        specs: [],
+      };
+      map.set(r.item_name, g);
+    }
+
+    const net = r.net_qty !== undefined ? r.net_qty : r.in_qty - r.out_qty;
+    g.in_qty += r.in_qty;
+    g.out_qty += r.out_qty;
+    g.net_qty += net;
+    g.total_moved += r.total_moved;
+    g.moved_spec_count += 1;
+    g._fallback_stock += r.current_stock;
+    g.specs.push({
+      item_id: r.item_id,
+      item_spec: r.item_spec || '',
+      in_qty: r.in_qty,
+      out_qty: r.out_qty,
+      net_qty: net,
+      total_moved: r.total_moved,
+      current_stock: r.current_stock,
+    });
+  }
+
+  return Array.from(map.values())
+    .map((g) => ({
+      item_name: g.item_name,
+      unit: g.unit,
+      spec_count: Math.max(g.spec_count, g.moved_spec_count),
+      moved_spec_count: g.moved_spec_count,
+      in_qty: g.in_qty,
+      out_qty: g.out_qty,
+      net_qty: g.net_qty,
+      total_moved: g.total_moved,
+      current_stock: g._has_active ? g.current_stock : g._fallback_stock,
+      specs: [...g.specs].sort(
+        (a, b) =>
+          (a.item_spec || '').localeCompare(b.item_spec || '', 'zh-CN', { numeric: true }) ||
+          a.item_id - b.item_id
+      ),
+    }))
+    .sort((a, b) => b.total_moved - a.total_moved || a.item_name.localeCompare(b.item_name, 'zh-CN'));
+}
+
 router.get('/summary', requireAuth, (req, res) => {
   const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'week';
   const fallback = getDateRange(period);
@@ -64,9 +143,11 @@ router.get('/summary', requireAuth, (req, res) => {
          i.id AS item_id,
          i.name AS item_name,
          i.spec AS item_spec,
+         i.unit AS unit,
          i.stock AS current_stock,
          COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
          COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(l.delta), 0) AS net_qty,
          COALESCE(SUM(ABS(l.delta)), 0) AS total_moved
        FROM stock_logs l
        JOIN items i ON l.item_id = i.id
@@ -75,6 +156,8 @@ router.get('/summary', requireAuth, (req, res) => {
        ORDER BY total_moved DESC, i.id ASC`
     )
     .all(startStr, endStr);
+
+  const groupedRanking = buildGroupedRanking(ranking);
 
   const inventoryOverview = db
     .prepare(
@@ -94,6 +177,7 @@ router.get('/summary', requireAuth, (req, res) => {
     totals,
     daily,
     ranking,
+    groupedRanking,
     inventoryOverview,
   });
 });
@@ -105,13 +189,31 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
       `SELECT
          i.id, i.name, i.spec, i.unit, i.stock, i.min_stock, i.is_archived, i.updated_at
        FROM items i
-       WHERE i.is_archived = 0
-       ORDER BY (CASE WHEN i.stock < i.min_stock THEN 0 ELSE 1 END) ASC, i.id ASC`
+       WHERE i.is_archived = 0`
     )
     .all();
 
+  // Keep items with the same name adjacent (low-stock groups first) and sort specs naturally ascending
+  const invGroups = new Map();
+  for (const item of items) {
+    let g = invGroups.get(item.name);
+    if (!g) {
+      g = { name: item.name, hasLow: false, items: [] };
+      invGroups.set(item.name, g);
+    }
+    if (item.stock < item.min_stock) g.hasLow = true;
+    g.items.push(item);
+  }
+  const orderedItems = Array.from(invGroups.values())
+    .sort((a, b) => (b.hasLow ? 1 : 0) - (a.hasLow ? 1 : 0) || a.name.localeCompare(b.name, 'zh-CN'))
+    .flatMap((g) =>
+      g.items.sort(
+        (a, b) => (a.spec || '').localeCompare(b.spec || '', 'zh-CN', { numeric: true }) || a.id - b.id
+      )
+    );
+
   const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('当前库存汇总');
+  const sheet = workbook.addWorksheet('当前库存明细');
 
   sheet.columns = [
     { header: '货品编号', key: 'id', width: 10 },
@@ -125,16 +227,66 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
   ];
 
   sheet.getRow(1).font = { bold: true };
-  for (const item of items) {
+  const byName = new Map();
+  for (const item of orderedItems) {
+    const isLow = item.stock < item.min_stock;
     const row = sheet.addRow({
       ...item,
-      status: item.stock < item.min_stock ? '低库存预警' : '正常',
+      status: isLow ? '低库存预警' : '正常',
     });
-    if (item.stock < item.min_stock) {
+    if (isLow) {
       row.getCell('status').font = { color: { argb: 'FFDC2626' }, bold: true };
       row.getCell('stock').font = { color: { argb: 'FFDC2626' }, bold: true };
     }
+
+    let g = byName.get(item.name);
+    if (!g) {
+      g = {
+        name: item.name,
+        unit: item.unit || '件',
+        spec_count: 0,
+        total_stock: 0,
+        low_count: 0,
+        details: [],
+      };
+      byName.set(item.name, g);
+    }
+    g.spec_count += 1;
+    g.total_stock += item.stock;
+    if (isLow) g.low_count += 1;
+    g.details.push(`${item.spec || '默认'}(${item.stock})`);
   }
+
+  // Sheet 2: Grouped summary by item name
+  const summarySheet = workbook.addWorksheet('按货品汇总');
+  summarySheet.columns = [
+    { header: '序号', key: 'idx', width: 8 },
+    { header: '货品名称', key: 'name', width: 24 },
+    { header: '规格数', key: 'spec_count', width: 10 },
+    { header: '当前总库存', key: 'total_stock', width: 14 },
+    { header: '单位', key: 'unit', width: 8 },
+    { header: '低库存规格数', key: 'low_count', width: 14 },
+    { header: '各规格库存分布', key: 'detail_text', width: 48 },
+  ];
+  summarySheet.getRow(1).font = { bold: true };
+
+  const groupedList = Array.from(byName.values()).sort(
+    (a, b) => (b.low_count > 0 ? 1 : 0) - (a.low_count > 0 ? 1 : 0) || a.name.localeCompare(b.name, 'zh-CN')
+  );
+  groupedList.forEach((g, idx) => {
+    const row = summarySheet.addRow({
+      idx: idx + 1,
+      name: g.name,
+      spec_count: g.spec_count,
+      total_stock: g.total_stock,
+      unit: g.unit,
+      low_count: g.low_count,
+      detail_text: g.details.join('、'),
+    });
+    if (g.low_count > 0) {
+      row.getCell('low_count').font = { color: { argb: 'FFDC2626' }, bold: true };
+    }
+  });
 
   const today = new Date().toISOString().slice(0, 10);
   const filename = encodeURIComponent(`库存汇总_${today}.xlsx`);
@@ -247,8 +399,34 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
     )
     .all(...params);
 
+  const groupedRows = buildGroupedRanking(rows);
+
   const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('货品流转统计');
+
+  // Sheet 1: Grouped summary by item name
+  const groupedSheet = workbook.addWorksheet('按货品汇总');
+  groupedSheet.columns = [
+    { header: '序号', key: 'rank', width: 8 },
+    { header: '货品名称', key: 'item_name', width: 24 },
+    { header: '规格总数', key: 'spec_count', width: 10 },
+    { header: '本期变动规格数', key: 'moved_spec_count', width: 14 },
+    { header: '期间入库', key: 'in_qty', width: 12 },
+    { header: '期间出库', key: 'out_qty', width: 12 },
+    { header: '期间净变动', key: 'net_qty', width: 12 },
+    { header: '流转总量', key: 'total_moved', width: 12 },
+    { header: '当前总库存', key: 'current_stock', width: 12 },
+    { header: '单位', key: 'unit', width: 8 },
+  ];
+  groupedSheet.getRow(1).font = { bold: true };
+  groupedRows.forEach((g, idx) => {
+    groupedSheet.addRow({
+      rank: idx + 1,
+      ...g,
+    });
+  });
+
+  // Sheet 2: Per-spec detail
+  const sheet = workbook.addWorksheet('按规格明细');
 
   sheet.columns = [
     { header: '序号', key: 'rank', width: 8 },
@@ -264,7 +442,21 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
   ];
 
   sheet.getRow(1).font = { bold: true };
-  rows.forEach((r, idx) => {
+  // Order detail rows so specs of the same item stay adjacent, matching Sheet 1 group order
+  const orderedDetailRows = groupedRows.flatMap((g) =>
+    g.specs.map((sp) => ({
+      item_id: sp.item_id,
+      item_name: g.item_name,
+      item_spec: sp.item_spec,
+      in_qty: sp.in_qty,
+      out_qty: sp.out_qty,
+      net_qty: sp.net_qty,
+      total_moved: sp.total_moved,
+      current_stock: sp.current_stock,
+      unit: g.unit,
+    }))
+  );
+  orderedDetailRows.forEach((r, idx) => {
     sheet.addRow({
       rank: idx + 1,
       ...r,

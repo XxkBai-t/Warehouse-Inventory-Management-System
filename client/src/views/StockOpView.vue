@@ -59,12 +59,33 @@ onMounted(fetchItems);
 
 const filteredItems = computed(() => {
   const kw = q.value.trim().toLowerCase();
-  if (!kw) return items.value;
-  return items.value.filter(
-    (it) =>
-      it.name.toLowerCase().includes(kw) ||
-      (it.spec && it.spec.toLowerCase().includes(kw))
-  );
+  const list = !kw
+    ? items.value
+    : items.value.filter(
+        (it) =>
+          it.name.toLowerCase().includes(kw) ||
+          (it.spec && it.spec.toLowerCase().includes(kw))
+      );
+
+  // Keep items with the same name adjacent, preserving first-seen group order
+  const byName = new Map();
+  for (const it of list) {
+    let bucket = byName.get(it.name);
+    if (!bucket) {
+      bucket = [];
+      byName.set(it.name, bucket);
+    }
+    bucket.push(it);
+  }
+  const result = [];
+  for (const bucket of byName.values()) {
+    bucket.sort(
+      (a, b) =>
+        (a.spec || '').localeCompare(b.spec || '', 'zh-CN', { numeric: true }) || a.id - b.id
+    );
+    result.push(...bucket);
+  }
+  return result;
 });
 
 const selectedList = computed(() => {
@@ -300,7 +321,10 @@ async function handleSubmit() {
         </div>
 
         <div v-if="loading" class="py-10 text-center text-sm text-slate-400">加载中...</div>
-        <div v-else class="divide-y divide-slate-100 max-h-[50vh] overflow-y-auto">
+        <div v-else-if="filteredItems.length === 0" class="py-10 text-center text-sm text-slate-400">
+          未找到匹配的货品
+        </div>
+        <div v-else class="divide-y divide-slate-100 max-h-[54vh] overflow-y-auto">
           <div
             v-for="item in filteredItems"
             :key="item.id"

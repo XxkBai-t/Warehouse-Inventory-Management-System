@@ -1,9 +1,13 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { Calendar, RotateCcw, Search, X } from 'lucide-vue-next';
 import { api } from '../api/index.js';
 import { useAuth } from '../stores/auth.js';
 import ConfirmModal from '../components/ConfirmModal.vue';
+
+const props = defineProps({
+  initialQuery: { type: String, default: '' },
+});
 
 const { isAdmin } = useAuth();
 
@@ -11,10 +15,33 @@ const logs = ref([]);
 const logsTotal = ref(0);
 const logsLoading = ref(false);
 const userOptions = ref([]);
-const logFilter = ref({ q: '', actionType: '', userId: '', startDate: '', endDate: '' });
+const logFilter = ref({ q: props.initialQuery || '', actionType: '', userId: '', startDate: '', endDate: '' });
 const revertTarget = ref(null);
 const revertNote = ref('');
 const reverting = ref(false);
+
+const hasActiveFilter = computed(() =>
+  Boolean(
+    logFilter.value.q.trim() ||
+      logFilter.value.actionType ||
+      logFilter.value.userId ||
+      logFilter.value.startDate ||
+      logFilter.value.endDate
+  )
+);
+
+function resetFilters() {
+  logFilter.value = { q: '', actionType: '', userId: '', startDate: '', endDate: '' };
+  fetchLogs();
+}
+
+watch(
+  () => props.initialQuery,
+  (val) => {
+    logFilter.value.q = val || '';
+    fetchLogs();
+  }
+);
 
 const TYPE_BADGES = {
   in: { label: '入库', cls: 'bg-emerald-100 text-emerald-700' },
@@ -172,7 +199,19 @@ async function confirmRevert() {
       </div>
     </div>
 
-    <div class="text-xs text-slate-400 px-1">共 {{ logsTotal }} 条操作记录（展示最近 {{ logs.length }} 条）</div>
+    <div class="flex items-center justify-between gap-2 px-1">
+      <div class="text-xs text-slate-400">
+        共 {{ logsTotal }} 条操作记录（展示最近 {{ logs.length }} 条）
+      </div>
+      <button
+        v-if="hasActiveFilter"
+        type="button"
+        class="text-xs font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+        @click="resetFilters"
+      >
+        重置筛选
+      </button>
+    </div>
 
     <div v-if="logsLoading" class="py-10 text-center text-sm text-slate-400">正在加载日志...</div>
     <div

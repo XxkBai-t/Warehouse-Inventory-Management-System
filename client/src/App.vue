@@ -12,6 +12,19 @@ import ManageView from './views/ManageView.vue';
 const { state, isLoggedIn, isAdmin, canOperate, roleLabel, init, logout } = useAuth();
 
 const activeTab = ref('inventory');
+const logInitialQuery = ref('');
+
+function switchTab(tabId) {
+  if (tabId === 'logs') {
+    logInitialQuery.value = '';
+  }
+  activeTab.value = tabId;
+}
+
+function openLogsForItem(itemName) {
+  logInitialQuery.value = String(itemName || '').trim();
+  activeTab.value = 'logs';
+}
 
 const navItems = computed(() => {
   const list = [{ id: 'inventory', label: '库存', icon: Package }];
@@ -70,7 +83,7 @@ onMounted(() => {
               ? 'bg-blue-50 text-blue-700 font-semibold'
               : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
           "
-          @click="activeTab = nav.id"
+          @click="switchTab(nav.id)"
         >
           <component :is="nav.icon" class="w-5 h-5" />
           <span>{{ nav.label }}</span>
@@ -115,8 +128,8 @@ onMounted(() => {
       <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
         <InventoryView v-if="activeTab === 'inventory'" />
         <StockOpView v-else-if="activeTab === 'operate'" />
-        <StatsView v-else-if="activeTab === 'stats'" />
-        <LogsView v-else-if="activeTab === 'logs'" />
+        <StatsView v-else-if="activeTab === 'stats'" @view-logs="openLogsForItem" />
+        <LogsView v-else-if="activeTab === 'logs'" :initial-query="logInitialQuery" />
         <ManageView v-else-if="activeTab === 'manage'" />
       </div>
     </main>
@@ -133,7 +146,7 @@ onMounted(() => {
           type="button"
           class="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition cursor-pointer"
           :class="activeTab === nav.id ? 'text-blue-600' : 'text-slate-500'"
-          @click="activeTab = nav.id"
+          @click="switchTab(nav.id)"
         >
           <component :is="nav.icon" class="w-5 h-5" :stroke-width="activeTab === nav.id ? 2.3 : 1.8" />
           <span>{{ nav.label }}</span>

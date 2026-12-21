@@ -82,7 +82,7 @@ router.get('/', requireAuth, (req, res) => {
       `SELECT
          COUNT(*) AS total_items,
          COALESCE(SUM(stock), 0) AS total_stock,
-         SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END) AS low_stock_count
+         COALESCE(SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count
        FROM items
        WHERE is_archived = 0`
     )
