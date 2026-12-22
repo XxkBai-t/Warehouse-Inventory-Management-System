@@ -166,6 +166,22 @@ router.get('/summary', requireAuth, (req, res) => {
 
   const groupedRanking = buildGroupedRanking(ranking);
 
+  // Order per-spec ranking so same-item specs stay adjacent and sorted naturally ascending,
+  // while item groups remain ordered by total movement descending
+  const orderedRanking = groupedRanking.flatMap((g) =>
+    g.specs.map((sp) => ({
+      item_id: sp.item_id,
+      item_name: g.item_name,
+      item_spec: sp.item_spec,
+      unit: g.unit,
+      current_stock: sp.current_stock,
+      in_qty: sp.in_qty,
+      out_qty: sp.out_qty,
+      net_qty: sp.net_qty,
+      total_moved: sp.total_moved,
+    }))
+  );
+
   const inventoryOverview = db
     .prepare(
       `SELECT
@@ -183,7 +199,7 @@ router.get('/summary', requireAuth, (req, res) => {
     endDate,
     totals,
     daily,
-    ranking,
+    ranking: orderedRanking,
     groupedRanking,
     inventoryOverview,
   });
