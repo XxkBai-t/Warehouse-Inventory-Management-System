@@ -130,7 +130,7 @@ async function openDayDetail(row) {
     filter: 'all',
   };
   try {
-    const res = await api.getLogs({ startDate: row.day, endDate: row.day, limit: 200 });
+    const res = await api.getLogs({ startDate: row.day, endDate: row.day, limit: 200, excludeReverted: '1' });
     dayModal.value.logs = res.logs || [];
   } catch (err) {
     alert(err.message || '获取当日明细失败');
@@ -144,7 +144,7 @@ function exportInventory() {
 }
 
 function exportLogs(from = startDate.value, to = endDate.value) {
-  window.open(api.exportExcelUrl('logs', { startDate: from, endDate: to }), '_blank');
+  window.open(api.exportExcelUrl('logs', { startDate: from, endDate: to, excludeReverted: '1' }), '_blank');
 }
 
 function exportRanking() {

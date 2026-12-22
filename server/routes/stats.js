@@ -5,6 +5,10 @@ import { requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 
+// Exclude revert logs and original logs that have been reverted from statistical calculations
+const EFFECTIVE_LOG_COND =
+  "l.action_type != 'revert' AND NOT EXISTS (SELECT 1 FROM stock_logs r WHERE r.reverted_log_id = l.id)";
+
 function getDateRange(period) {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -114,25 +118,27 @@ router.get('/summary', requireAuth, (req, res) => {
   const totals = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS total_in,
-         COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS total_out,
-         COALESCE(SUM(delta), 0) AS net_change,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS total_in,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS total_out,
+         COALESCE(SUM(l.delta), 0) AS net_change,
          COUNT(*) AS operation_count
-       FROM stock_logs
-       WHERE created_at BETWEEN ? AND ?`
+       FROM stock_logs l
+       WHERE l.created_at BETWEEN ? AND ?
+         AND ${EFFECTIVE_LOG_COND}`
     )
     .get(startStr, endStr);
 
   const daily = db
     .prepare(
       `SELECT
-         substr(created_at, 1, 10) AS day,
-         COALESCE(SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END), 0) AS in_qty,
-         COALESCE(SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END), 0) AS out_qty,
-         COALESCE(SUM(delta), 0) AS net_qty
-       FROM stock_logs
-       WHERE created_at BETWEEN ? AND ?
-       GROUP BY substr(created_at, 1, 10)
+         substr(l.created_at, 1, 10) AS day,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(l.delta), 0) AS net_qty
+       FROM stock_logs l
+       WHERE l.created_at BETWEEN ? AND ?
+         AND ${EFFECTIVE_LOG_COND}
+       GROUP BY substr(l.created_at, 1, 10)
        ORDER BY day ASC`
     )
     .all(startStr, endStr);
@@ -152,6 +158,7 @@ router.get('/summary', requireAuth, (req, res) => {
        FROM stock_logs l
        JOIN items i ON l.item_id = i.id
        WHERE l.created_at BETWEEN ? AND ?
+         AND ${EFFECTIVE_LOG_COND}
        GROUP BY i.id
        ORDER BY total_moved DESC, i.id ASC`
     )
@@ -298,7 +305,7 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
 
 // Export stock logs to Excel
 router.get('/export/logs', requireAuth, async (req, res) => {
-  const { startDate = '', endDate = '' } = req.query;
+  const { startDate = '', endDate = '', excludeReverted = '' } = req.query;
   const conditions = [];
   const params = [];
 
@@ -309,6 +316,9 @@ router.get('/export/logs', requireAuth, async (req, res) => {
   if (endDate) {
     conditions.push('l.created_at <= ?');
     params.push(`${endDate} 23:59:59`);
+  }
+  if (excludeReverted === '1') {
+    conditions.push(EFFECTIVE_LOG_COND);
   }
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -366,7 +376,7 @@ router.get('/export/logs', requireAuth, async (req, res) => {
 // Export item movement ranking to Excel
 router.get('/export/ranking', requireAuth, async (req, res) => {
   const { startDate = '', endDate = '' } = req.query;
-  const conditions = [];
+  const conditions = [EFFECTIVE_LOG_COND];
   const params = [];
 
   if (startDate) {
@@ -377,7 +387,7 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
     conditions.push('l.created_at <= ?');
     params.push(`${endDate} 23:59:59`);
   }
-  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
   const rows = db
     .prepare(

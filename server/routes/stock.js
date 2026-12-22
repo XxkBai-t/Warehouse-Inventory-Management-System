@@ -209,7 +209,17 @@ router.post('/revert/:logId', requireAuth, requireRoles('admin'), (req, res) => 
 
 // Query operation logs
 router.get('/logs', requireAuth, (req, res) => {
-  const { startDate = '', endDate = '', userId = '', itemId = '', actionType = '', q = '', limit = '100', offset = '0' } = req.query;
+  const {
+    startDate = '',
+    endDate = '',
+    userId = '',
+    itemId = '',
+    actionType = '',
+    q = '',
+    excludeReverted = '',
+    limit = '100',
+    offset = '0',
+  } = req.query;
 
   const conditions = [];
   const params = [];
@@ -233,6 +243,11 @@ router.get('/logs', requireAuth, (req, res) => {
   if (actionType && ['in', 'out', 'adjust', 'revert'].includes(actionType)) {
     conditions.push('l.action_type = ?');
     params.push(actionType);
+  }
+  if (excludeReverted === '1') {
+    conditions.push(
+      "l.action_type != 'revert' AND NOT EXISTS (SELECT 1 FROM stock_logs r WHERE r.reverted_log_id = l.id)"
+    );
   }
   if (String(q).trim()) {
     conditions.push('(i.name LIKE ? OR i.spec LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
