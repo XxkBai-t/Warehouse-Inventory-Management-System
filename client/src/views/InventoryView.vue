@@ -29,6 +29,7 @@ const error = ref('');
 
 // Filters
 const q = ref('');
+const appliedQuery = ref('');
 
 // Modals
 const quickModal = ref({ open: false, item: null, mode: 'in' });
@@ -36,8 +37,7 @@ const itemForm = ref({ open: false, item: null });
 const previewImage = ref('');
 
 let searchTimer = null;
-
-const isFiltering = computed(() => Boolean(q.value.trim()));
+let fetchSeq = 0;
 
 const filteredSummary = computed(() => {
   let totalStock = 0;
@@ -57,33 +57,45 @@ function clearFilters() {
   q.value = '';
 }
 
-async function fetchItems() {
+async function fetchItems(queryOverride) {
+  const reqQuery = (typeof queryOverride === 'string' ? queryOverride : q.value).trim();
+  const seq = ++fetchSeq;
   loading.value = true;
   error.value = '';
   try {
     const reqs = [
       api.getItems({
-        q: q.value.trim(),
+        q: reqQuery,
         archived: '0',
       }),
     ];
     if (canOperate.value) {
-      reqs.push(api.getItems({ q: q.value.trim(), archived: '1' }));
+      reqs.push(api.getItems({ q: reqQuery, archived: '1' }));
     }
     const [activeRes, disabledRes] = await Promise.all(reqs);
+    // Ignore stale responses from earlier keystrokes
+    if (seq !== fetchSeq) return;
     items.value = activeRes.items || [];
     summary.value = activeRes.summary || { total_items: 0, total_stock: 0, low_stock_count: 0 };
     disabledItems.value = disabledRes?.items || [];
+    appliedQuery.value = reqQuery;
   } catch (err) {
+    if (seq !== fetchSeq) return;
     error.value = err.message || '加载库存失败';
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) {
+      loading.value = false;
+    }
   }
 }
 
-watch(q, () => {
+watch(q, (val) => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(fetchItems, 220);
+  if (!val.trim()) {
+    fetchItems('');
+    return;
+  }
+  searchTimer = setTimeout(() => fetchItems(), 220);
 });
 
 onMounted(() => {
@@ -176,14 +188,14 @@ async function deleteItem(item) {
       />
     </div>
 
-    <!-- Live Search Summary Banner -->
+    <!-- Live Search Summary Banner (synced strictly with appliedQuery) -->
     <div
-      v-if="isFiltering && !loading"
+      v-if="appliedQuery && appliedQuery === q.trim() && !loading"
       class="px-4 py-2.5 rounded-xl bg-blue-50/90 border border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700">
         <span>
-          搜索「<strong class="text-blue-700">{{ q.trim() }}</strong>」
+          搜索「<strong class="text-blue-700">{{ appliedQuery }}</strong>」
         </span>
         <span>
           匹配 <strong class="text-slate-900">{{ filteredSummary.count }}</strong> 项

@@ -27,19 +27,39 @@ function getDateRange(period) {
   return { startDate: fmtDate(startObj), endDate: end };
 }
 
-function buildGroupedRanking(rankingRows) {
-  const activeSummaryRows = db
-    .prepare(
-      `SELECT
-         name,
-         COUNT(*) AS active_spec_count,
-         COALESCE(SUM(stock), 0) AS total_stock,
-         MAX(unit) AS unit
-       FROM items
-       WHERE is_archived = 0
-       GROUP BY name`
-    )
-    .all();
+function safeFilenameTag(str) {
+  return String(str || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .slice(0, 24);
+}
+
+function buildGroupedRanking(rankingRows, cleanQ = '') {
+  const activeSummaryRows = cleanQ
+    ? db
+        .prepare(
+          `SELECT
+             name,
+             COUNT(*) AS active_spec_count,
+             COALESCE(SUM(stock), 0) AS total_stock,
+             MAX(unit) AS unit
+           FROM items
+           WHERE is_archived = 0 AND (name LIKE ? OR spec LIKE ?)
+           GROUP BY name`
+        )
+        .all(`%${cleanQ}%`, `%${cleanQ}%`)
+    : db
+        .prepare(
+          `SELECT
+             name,
+             COUNT(*) AS active_spec_count,
+             COALESCE(SUM(stock), 0) AS total_stock,
+             MAX(unit) AS unit
+           FROM items
+           WHERE is_archived = 0
+           GROUP BY name`
+        )
+        .all();
 
   const activeByName = new Map();
   for (const r of activeSummaryRows) {
@@ -111,9 +131,12 @@ router.get('/summary', requireAuth, (req, res) => {
   const fallback = getDateRange(period);
   const startDate = req.query.startDate || fallback.startDate;
   const endDate = req.query.endDate || fallback.endDate;
+  const cleanQ = String(req.query.q || '').trim();
 
   const startStr = `${startDate} 00:00:00`;
   const endStr = `${endDate} 23:59:59`;
+  const itemFilterSql = cleanQ ? ' AND (i.name LIKE ? OR i.spec LIKE ?)' : '';
+  const queryParams = cleanQ ? [startStr, endStr, `%${cleanQ}%`, `%${cleanQ}%`] : [startStr, endStr];
 
   const totals = db
     .prepare(
@@ -123,10 +146,11 @@ router.get('/summary', requireAuth, (req, res) => {
          COALESCE(SUM(l.delta), 0) AS net_change,
          COUNT(*) AS operation_count
        FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
        WHERE l.created_at BETWEEN ? AND ?
-         AND ${EFFECTIVE_LOG_COND}`
+         AND ${EFFECTIVE_LOG_COND}${itemFilterSql}`
     )
-    .get(startStr, endStr);
+    .get(...queryParams);
 
   const daily = db
     .prepare(
@@ -136,12 +160,13 @@ router.get('/summary', requireAuth, (req, res) => {
          COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
          COALESCE(SUM(l.delta), 0) AS net_qty
        FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
        WHERE l.created_at BETWEEN ? AND ?
-         AND ${EFFECTIVE_LOG_COND}
+         AND ${EFFECTIVE_LOG_COND}${itemFilterSql}
        GROUP BY substr(l.created_at, 1, 10)
        ORDER BY day ASC`
     )
-    .all(startStr, endStr);
+    .all(...queryParams);
 
   const ranking = db
     .prepare(
@@ -158,13 +183,13 @@ router.get('/summary', requireAuth, (req, res) => {
        FROM stock_logs l
        JOIN items i ON l.item_id = i.id
        WHERE l.created_at BETWEEN ? AND ?
-         AND ${EFFECTIVE_LOG_COND}
+         AND ${EFFECTIVE_LOG_COND}${itemFilterSql}
        GROUP BY i.id
        ORDER BY total_moved DESC, i.id ASC`
     )
-    .all(startStr, endStr);
+    .all(...queryParams);
 
-  const groupedRanking = buildGroupedRanking(ranking);
+  const groupedRanking = buildGroupedRanking(ranking, cleanQ);
 
   // Order per-spec ranking so same-item specs stay adjacent and sorted naturally ascending,
   // while item groups remain ordered by total movement descending
@@ -182,21 +207,33 @@ router.get('/summary', requireAuth, (req, res) => {
     }))
   );
 
-  const inventoryOverview = db
-    .prepare(
-      `SELECT
-         COUNT(*) AS active_items,
-         COALESCE(SUM(stock), 0) AS total_stock,
-         SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END) AS low_stock_count
-       FROM items
-       WHERE is_archived = 0`
-    )
-    .get();
+  const inventoryOverview = cleanQ
+    ? db
+        .prepare(
+          `SELECT
+             COUNT(*) AS active_items,
+             COALESCE(SUM(stock), 0) AS total_stock,
+             COALESCE(SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count
+           FROM items
+           WHERE is_archived = 0 AND (name LIKE ? OR spec LIKE ?)`
+        )
+        .get(`%${cleanQ}%`, `%${cleanQ}%`)
+    : db
+        .prepare(
+          `SELECT
+             COUNT(*) AS active_items,
+             COALESCE(SUM(stock), 0) AS total_stock,
+             COALESCE(SUM(CASE WHEN stock < min_stock THEN 1 ELSE 0 END), 0) AS low_stock_count
+           FROM items
+           WHERE is_archived = 0`
+        )
+        .get();
 
   res.json({
     period,
     startDate,
     endDate,
+    q: cleanQ,
     totals,
     daily,
     ranking: orderedRanking,
@@ -207,14 +244,24 @@ router.get('/summary', requireAuth, (req, res) => {
 
 // Export current inventory to Excel
 router.get('/export/inventory', requireAuth, async (req, res) => {
-  const items = db
-    .prepare(
-      `SELECT
-         i.id, i.name, i.spec, i.unit, i.stock, i.min_stock, i.is_archived, i.updated_at
-       FROM items i
-       WHERE i.is_archived = 0`
-    )
-    .all();
+  const cleanQ = String(req.query.q || '').trim();
+  const items = cleanQ
+    ? db
+        .prepare(
+          `SELECT
+             i.id, i.name, i.spec, i.unit, i.stock, i.min_stock, i.is_archived, i.updated_at
+           FROM items i
+           WHERE i.is_archived = 0 AND (i.name LIKE ? OR i.spec LIKE ?)`
+        )
+        .all(`%${cleanQ}%`, `%${cleanQ}%`)
+    : db
+        .prepare(
+          `SELECT
+             i.id, i.name, i.spec, i.unit, i.stock, i.min_stock, i.is_archived, i.updated_at
+           FROM items i
+           WHERE i.is_archived = 0`
+        )
+        .all();
 
   // Keep items with the same name adjacent (low-stock groups first) and sort specs naturally ascending
   const invGroups = new Map();
@@ -312,7 +359,8 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
   });
 
   const today = new Date().toISOString().slice(0, 10);
-  const filename = encodeURIComponent(`库存汇总_${today}.xlsx`);
+  const qTag = cleanQ ? `_${safeFilenameTag(cleanQ)}` : '';
+  const filename = encodeURIComponent(`库存汇总${qTag}_${today}.xlsx`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   await workbook.xlsx.write(res);
@@ -321,7 +369,8 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
 
 // Export stock logs to Excel
 router.get('/export/logs', requireAuth, async (req, res) => {
-  const { startDate = '', endDate = '', excludeReverted = '' } = req.query;
+  const { startDate = '', endDate = '', excludeReverted = '', q = '' } = req.query;
+  const cleanQ = String(q || '').trim();
   const conditions = [];
   const params = [];
 
@@ -335,6 +384,10 @@ router.get('/export/logs', requireAuth, async (req, res) => {
   }
   if (excludeReverted === '1') {
     conditions.push(EFFECTIVE_LOG_COND);
+  }
+  if (cleanQ) {
+    conditions.push('(i.name LIKE ? OR i.spec LIKE ?)');
+    params.push(`%${cleanQ}%`, `%${cleanQ}%`);
   }
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -382,7 +435,8 @@ router.get('/export/logs', requireAuth, async (req, res) => {
   }
 
   const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
-  const filename = encodeURIComponent(`出入库流水_${tag}.xlsx`);
+  const qTag = cleanQ ? `_${safeFilenameTag(cleanQ)}` : '';
+  const filename = encodeURIComponent(`出入库流水${qTag}_${tag}.xlsx`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   await workbook.xlsx.write(res);
@@ -391,7 +445,8 @@ router.get('/export/logs', requireAuth, async (req, res) => {
 
 // Export item movement ranking to Excel
 router.get('/export/ranking', requireAuth, async (req, res) => {
-  const { startDate = '', endDate = '' } = req.query;
+  const { startDate = '', endDate = '', q = '' } = req.query;
+  const cleanQ = String(q || '').trim();
   const conditions = [EFFECTIVE_LOG_COND];
   const params = [];
 
@@ -402,6 +457,10 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
   if (endDate) {
     conditions.push('l.created_at <= ?');
     params.push(`${endDate} 23:59:59`);
+  }
+  if (cleanQ) {
+    conditions.push('(i.name LIKE ? OR i.spec LIKE ?)');
+    params.push(`%${cleanQ}%`, `%${cleanQ}%`);
   }
   const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
@@ -425,7 +484,7 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
     )
     .all(...params);
 
-  const groupedRows = buildGroupedRanking(rows);
+  const groupedRows = buildGroupedRanking(rows, cleanQ);
 
   const workbook = new ExcelJS.Workbook();
 
@@ -490,7 +549,8 @@ router.get('/export/ranking', requireAuth, async (req, res) => {
   });
 
   const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
-  const filename = encodeURIComponent(`货品流转统计_${tag}.xlsx`);
+  const qTag = cleanQ ? `_${safeFilenameTag(cleanQ)}` : '';
+  const filename = encodeURIComponent(`货品流转统计${qTag}_${tag}.xlsx`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   await workbook.xlsx.write(res);

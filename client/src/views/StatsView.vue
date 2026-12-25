@@ -6,6 +6,7 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Package,
+  Search,
   X,
 } from 'lucide-vue-next';
 import { api } from '../api/index.js';
@@ -13,13 +14,20 @@ import { api } from '../api/index.js';
 const period = ref('week'); // 'day' | 'week' | 'month'
 const startDate = ref('');
 const endDate = ref('');
+const isCustomDate = ref(false);
+const q = ref('');
+const appliedQuery = ref('');
 const loading = ref(false);
 const error = ref('');
 const chartScrollRef = ref(null);
 
+let searchTimer = null;
+let fetchSeq = 0;
+
 const data = ref({
   startDate: '',
   endDate: '',
+  q: '',
   totals: { total_in: 0, total_out: 0, net_change: 0, operation_count: 0 },
   daily: [],
   ranking: [],
@@ -43,32 +51,77 @@ const TYPE_BADGES = {
   revert: { label: '冲销', cls: 'bg-rose-100 text-rose-700' },
 };
 
-async function fetchStats(useCustomDates = false) {
+function scrollChartToLatest() {
+  const applyScroll = () => {
+    const el = chartScrollRef.value;
+    if (el) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  };
+  applyScroll();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(applyScroll);
+  }
+}
+
+async function fetchStats(useCustomDates = isCustomDate.value, queryOverride) {
+  const reqQuery = (typeof queryOverride === 'string' ? queryOverride : q.value).trim();
+  const seq = ++fetchSeq;
+  isCustomDate.value = Boolean(useCustomDates);
   loading.value = true;
   error.value = '';
+  let loaded = false;
   try {
     const params = { period: period.value };
     if (useCustomDates && startDate.value && endDate.value) {
       params.startDate = startDate.value;
       params.endDate = endDate.value;
     }
+    if (reqQuery) {
+      params.q = reqQuery;
+    }
     const res = await api.getStats(params);
+    if (seq !== fetchSeq) return;
     data.value = res;
     startDate.value = res.startDate;
     endDate.value = res.endDate;
-    await nextTick();
-    if (chartScrollRef.value) {
-      chartScrollRef.value.scrollLeft = chartScrollRef.value.scrollWidth;
-    }
+    appliedQuery.value = reqQuery;
+    loaded = true;
   } catch (err) {
+    if (seq !== fetchSeq) return;
     error.value = err.message || '加载统计数据失败';
   } finally {
-    loading.value = false;
+    if (seq === fetchSeq) {
+      loading.value = false;
+    }
   }
+  if (loaded && seq === fetchSeq) {
+    // Wait until loading=false renders the chart container before scrolling to the rightmost (latest) day
+    await nextTick();
+    scrollChartToLatest();
+  }
+}
+
+function submitSearchNow() {
+  clearTimeout(searchTimer);
+  fetchStats(isCustomDate.value);
+}
+
+function clearSearch() {
+  q.value = '';
 }
 
 watch(period, () => {
   fetchStats(false);
+});
+
+watch(q, (val) => {
+  clearTimeout(searchTimer);
+  if (!val.trim()) {
+    fetchStats(isCustomDate.value, '');
+    return;
+  }
+  searchTimer = setTimeout(() => fetchStats(isCustomDate.value), 220);
 });
 
 onMounted(() => fetchStats(false));
@@ -125,7 +178,13 @@ async function openDayDetail(row) {
     filter: 'all',
   };
   try {
-    const res = await api.getLogs({ startDate: row.day, endDate: row.day, limit: 200, excludeReverted: '1' });
+    const res = await api.getLogs({
+      startDate: row.day,
+      endDate: row.day,
+      itemQ: appliedQuery.value,
+      limit: 200,
+      excludeReverted: '1',
+    });
     dayModal.value.logs = res.logs || [];
   } catch (err) {
     alert(err.message || '获取当日明细失败');
@@ -135,15 +194,21 @@ async function openDayDetail(row) {
 }
 
 function exportInventory() {
-  window.open(api.exportExcelUrl('inventory'), '_blank');
+  window.open(api.exportExcelUrl('inventory', { q: appliedQuery.value }), '_blank');
 }
 
 function exportLogs(from = startDate.value, to = endDate.value) {
-  window.open(api.exportExcelUrl('logs', { startDate: from, endDate: to, excludeReverted: '1' }), '_blank');
+  window.open(
+    api.exportExcelUrl('logs', { startDate: from, endDate: to, q: appliedQuery.value, excludeReverted: '1' }),
+    '_blank'
+  );
 }
 
 function exportRanking() {
-  window.open(api.exportExcelUrl('ranking', { startDate: startDate.value, endDate: endDate.value }), '_blank');
+  window.open(
+    api.exportExcelUrl('ranking', { startDate: startDate.value, endDate: endDate.value, q: appliedQuery.value }),
+    '_blank'
+  );
 }
 </script>
 
@@ -177,45 +242,90 @@ function exportRanking() {
       </div>
     </div>
 
-    <!-- Period Switcher + Custom Date -->
-    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="inline-flex rounded-xl bg-slate-100 p-1 w-full sm:w-auto">
-        <button
-          v-for="p in [
-            { id: 'day', label: '今日' },
-            { id: 'week', label: '近7天' },
-            { id: 'month', label: '近30天' },
-          ]"
-          :key="p.id"
-          type="button"
-          class="flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer"
-          :class="period === p.id ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
-          @click="period = p.id"
-        >
-          {{ p.label }}
-        </button>
+    <!-- Period Switcher + Custom Date + Item Search -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 w-full sm:w-auto">
+          <button
+            v-for="p in [
+              { id: 'day', label: '今日' },
+              { id: 'week', label: '近7天' },
+              { id: 'month', label: '近30天' },
+            ]"
+            :key="p.id"
+            type="button"
+            class="flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer"
+            :class="!isCustomDate && period === p.id ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+            @click="period === p.id ? fetchStats(false) : (period = p.id)"
+          >
+            {{ p.label }}
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
+          <input
+            v-model="startDate"
+            type="date"
+            class="flex-1 sm:flex-none min-w-0 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 outline-none focus:border-blue-500"
+          />
+          <span class="text-slate-400 shrink-0">至</span>
+          <input
+            v-model="endDate"
+            type="date"
+            class="flex-1 sm:flex-none min-w-0 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 outline-none focus:border-blue-500"
+          />
+          <button
+            type="button"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium hover:bg-slate-700 cursor-pointer shrink-0"
+            @click="fetchStats(true)"
+          >
+            查询
+          </button>
+        </div>
       </div>
 
-      <div class="flex items-center gap-2 text-xs sm:text-sm">
+      <!-- Item Search Bar -->
+      <div class="relative">
+        <Search class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
-          v-model="startDate"
-          type="date"
-          class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 outline-none focus:border-blue-500"
-        />
-        <span class="text-slate-400">至</span>
-        <input
-          v-model="endDate"
-          type="date"
-          class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 outline-none focus:border-blue-500"
+          v-model="q"
+          type="text"
+          placeholder="搜索货品名称或规格（如：钛合金）查看专属统计..."
+          class="w-full pl-10 pr-9 py-2 text-sm rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+          @keyup.enter="submitSearchNow"
         />
         <button
+          v-if="q"
           type="button"
-          class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium hover:bg-slate-700 cursor-pointer shrink-0"
-          @click="fetchStats(true)"
+          class="p-1 rounded-full text-slate-400 hover:bg-slate-200/80 hover:text-slate-600 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+          title="清空搜索"
+          @click="clearSearch"
         >
-          查询
+          <X class="w-4 h-4" />
         </button>
       </div>
+    </div>
+
+    <!-- Active Search Scope Banner -->
+    <div
+      v-if="appliedQuery && appliedQuery === q.trim() && !loading"
+      class="px-4 py-2.5 rounded-xl bg-blue-50/90 border border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+    >
+      <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-700">
+        <span>
+          当前统计筛选：「<strong class="text-blue-700">{{ appliedQuery }}</strong>」
+        </span>
+        <span class="text-slate-500">
+          匹配在库 <strong class="text-slate-800">{{ data.inventoryOverview.active_items }}</strong> 项规格
+        </span>
+      </div>
+      <button
+        type="button"
+        class="text-xs font-medium text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer shrink-0"
+        @click="clearSearch"
+      >
+        查看全部货品
+      </button>
     </div>
 
     <div v-if="error" class="p-3.5 rounded-xl bg-rose-50 text-rose-700 text-sm border border-rose-200">
@@ -277,7 +387,7 @@ function exportRanking() {
       <div class="flex items-center justify-between mb-4 gap-2">
         <div>
           <h3 class="text-sm font-semibold text-slate-900">每日出入库趋势</h3>
-          <p class="text-xs text-slate-400 mt-0.5">按日期从早到晚递增排列，点击任意日期柱子可查看当日明细</p>
+          <p class="text-xs text-slate-400 mt-0.5">默认定位最新日期，可左右滑动查看更早记录，点击柱子查看当日明细</p>
         </div>
         <div class="flex items-center gap-3 text-xs text-slate-500 shrink-0">
           <span class="inline-flex items-center gap-1">
@@ -406,7 +516,10 @@ function exportRanking() {
           <!-- Modal Header -->
           <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
             <div>
-              <h3 class="text-base font-bold text-slate-900">{{ dayModal.day }} 出入库明细</h3>
+              <h3 class="text-base font-bold text-slate-900">
+                {{ dayModal.day }} 出入库明细
+                <span v-if="appliedQuery" class="text-xs font-medium text-blue-600 ml-1">（{{ appliedQuery }}）</span>
+              </h3>
               <div v-if="dayModal.summary" class="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
                 <span>入库 <strong class="text-emerald-600">+{{ dayModal.summary.in_qty }} 件</strong></span>
                 <span>出库 <strong class="text-amber-600">-{{ dayModal.summary.out_qty }} 件</strong></span>

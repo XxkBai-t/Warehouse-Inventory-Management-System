@@ -216,6 +216,7 @@ router.get('/logs', requireAuth, (req, res) => {
     itemId = '',
     actionType = '',
     q = '',
+    itemQ = '',
     excludeReverted = '',
     limit = '100',
     offset = '0',
@@ -253,6 +254,11 @@ router.get('/logs', requireAuth, (req, res) => {
     conditions.push('(i.name LIKE ? OR i.spec LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
     const like = `%${String(q).trim()}%`;
     params.push(like, like, like, like, like);
+  }
+  if (String(itemQ).trim()) {
+    conditions.push('(i.name LIKE ? OR i.spec LIKE ?)');
+    const like = `%${String(itemQ).trim()}%`;
+    params.push(like, like);
   }
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
