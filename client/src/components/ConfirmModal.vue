@@ -24,10 +24,10 @@ defineEmits(['cancel', 'confirm']);
         <div class="px-5 py-4 max-h-[65vh] overflow-y-auto text-sm text-slate-700">
           <slot />
         </div>
-        <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end">
+        <div class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex gap-3 justify-end safe-pb">
           <button
             type="button"
-            class="px-4 py-2.5 rounded-xl text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 active:scale-[0.99] cursor-pointer"
+            class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 active:scale-[0.99] cursor-pointer"
             :disabled="loading"
             @click="$emit('cancel')"
           >
@@ -35,7 +35,7 @@ defineEmits(['cancel', 'confirm']);
           </button>
           <button
             type="button"
-            class="px-5 py-2.5 rounded-xl text-sm font-medium active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+            class="flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm font-medium active:scale-[0.99] disabled:opacity-50 cursor-pointer"
             :class="confirmClass"
             :disabled="loading"
             @click="$emit('confirm')"

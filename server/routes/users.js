@@ -111,8 +111,11 @@ router.post('/:id/reset-password', requireAuth, requireRoles('admin'), (req, res
   }
 
   const hash = bcrypt.hashSync(String(newPassword), 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
-  res.json({ message: '密码已重置' });
+  db.prepare('UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?').run(
+    hash,
+    userId
+  );
+  res.json({ message: '密码已重置，该账号旧设备登录已立即失效' });
 });
 
 router.delete('/:id', requireAuth, requireRoles('admin'), (req, res) => {

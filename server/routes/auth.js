@@ -40,7 +40,11 @@ router.post('/login', (req, res) => {
   clearLoginFailure(rateKey);
 
   const days = Math.min(90, Math.max(1, Number(rememberDays) || 30));
-  const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: `${days}d` });
+  const token = jwt.sign(
+    { userId: user.id, tv: user.token_version ?? 0 },
+    JWT_SECRET,
+    { expiresIn: `${days}d` }
+  );
 
   res.json({
     token,
@@ -69,8 +73,16 @@ router.post('/change-password', requireAuth, (req, res) => {
   }
 
   const newHash = bcrypt.hashSync(String(newPassword), 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, req.user.id);
-  res.json({ message: '密码已更新' });
+  const nextVersion = (user.token_version ?? 0) + 1;
+  db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(
+    newHash,
+    nextVersion,
+    req.user.id
+  );
+  const freshToken = jwt.sign({ userId: req.user.id, tv: nextVersion }, JWT_SECRET, {
+    expiresIn: '30d',
+  });
+  res.json({ message: '密码已更新，其他已登录设备已自动下线', token: freshToken });
 });
 
 export default router;

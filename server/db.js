@@ -30,6 +30,7 @@ db.exec(`
     name TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('admin', 'operator', 'viewer')),
     is_active INTEGER NOT NULL DEFAULT 1,
+    token_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -81,6 +82,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_logs_created ON stock_logs(created_at);
   CREATE INDEX IF NOT EXISTS idx_logs_reverted ON stock_logs(reverted_log_id);
 `);
+
+// Smooth auto-migration for existing databases created before token_version was added
+const userCols = db.prepare('PRAGMA table_info(users)').all();
+if (!userCols.some((c) => c.name === 'token_version')) {
+  db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+}
 
 export function withTransaction(fn) {
   db.exec('BEGIN IMMEDIATE');

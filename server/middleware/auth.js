@@ -48,7 +48,7 @@ export function requireAuth(req, res, next) {
   try {
     const payload = jwt.verify(token, JWT_SECRET);
     const user = db
-      .prepare('SELECT id, username, name, role, is_active FROM users WHERE id = ?')
+      .prepare('SELECT id, username, name, role, is_active, token_version FROM users WHERE id = ?')
       .get(payload.userId);
 
     if (!user) {
@@ -57,8 +57,17 @@ export function requireAuth(req, res, next) {
     if (!user.is_active) {
       return res.status(403).json({ error: '该账号已被禁用，请联系管理员' });
     }
+    if ((payload.tv ?? 0) !== (user.token_version ?? 0)) {
+      return res.status(401).json({ error: '登录密码已变更，请重新登录' });
+    }
 
-    req.user = user;
+    req.user = {
+      id: user.id,
+      username: user.username,
+      name: user.name,
+      role: user.role,
+      is_active: user.is_active,
+    };
     next();
   } catch {
     return res.status(401).json({ error: '登录已过期，请重新登录' });

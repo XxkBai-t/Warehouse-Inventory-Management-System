@@ -207,6 +207,35 @@ router.post('/revert/:logId', requireAuth, requireRoles('admin'), (req, res) => 
   }
 });
 
+const EFFECTIVE_LOG_COND =
+  "l.action_type != 'revert' AND NOT EXISTS (SELECT 1 FROM stock_logs r WHERE r.reverted_log_id = l.id)";
+
+// Frequent / recent customer or note suggestions for quick selection during In/Out
+router.get('/note-suggestions', requireAuth, (req, res) => {
+  const mode = ['in', 'out'].includes(req.query.mode) ? req.query.mode : '';
+  const rows = db
+    .prepare(
+      `SELECT
+         TRIM(l.note) AS note,
+         COUNT(*) AS freq,
+         MAX(l.created_at) AS last_used,
+         MAX(CASE WHEN l.action_type = ? THEN 1 ELSE 0 END) AS matched_mode
+       FROM stock_logs l
+       WHERE TRIM(l.note) != ''
+         AND l.reason != '期初建档'
+         AND l.note != '新增货品期初库存'
+         AND ${EFFECTIVE_LOG_COND}
+       GROUP BY TRIM(l.note)
+       ORDER BY (CASE WHEN ? != '' THEN matched_mode ELSE 0 END) DESC,
+                last_used DESC,
+                freq DESC
+       LIMIT 24`
+    )
+    .all(mode, mode);
+
+  res.json({ suggestions: rows.map((r) => r.note) });
+});
+
 // Query operation logs
 router.get('/logs', requireAuth, (req, res) => {
   const {
@@ -218,6 +247,7 @@ router.get('/logs', requireAuth, (req, res) => {
     q = '',
     itemQ = '',
     excludeReverted = '',
+    withSummary = '',
     limit = '100',
     offset = '0',
   } = req.query;
@@ -246,9 +276,7 @@ router.get('/logs', requireAuth, (req, res) => {
     params.push(actionType);
   }
   if (excludeReverted === '1') {
-    conditions.push(
-      "l.action_type != 'revert' AND NOT EXISTS (SELECT 1 FROM stock_logs r WHERE r.reverted_log_id = l.id)"
-    );
+    conditions.push(EFFECTIVE_LOG_COND);
   }
   if (String(q).trim()) {
     conditions.push('(i.name LIKE ? OR i.spec LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
@@ -293,7 +321,68 @@ router.get('/logs', requireAuth, (req, res) => {
     )
     .get(...params).count;
 
-  res.json({ logs, total });
+  if (withSummary !== '1') {
+    return res.json({ logs, total });
+  }
+
+  // Compute effective (non-reverted) summary & per-item breakdown across all matching records
+  const effConditions = excludeReverted === '1' ? conditions : [...conditions, EFFECTIVE_LOG_COND];
+  const effWhere = effConditions.length ? `WHERE ${effConditions.join(' AND ')}` : '';
+
+  const summary = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS effective_count,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS total_in,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS total_out,
+         COALESCE(SUM(l.delta), 0) AS net_change
+       FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
+       ${effWhere}`
+    )
+    .get(...params);
+
+  const rawBreakdown = db
+    .prepare(
+      `SELECT
+         i.id AS item_id,
+         i.name AS item_name,
+         i.spec AS item_spec,
+         i.unit AS item_unit,
+         COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
+         COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+         COALESCE(SUM(l.delta), 0) AS net_qty,
+         COALESCE(SUM(ABS(l.delta)), 0) AS total_moved,
+         COUNT(*) AS op_count
+       FROM stock_logs l
+       JOIN items i ON l.item_id = i.id
+       ${effWhere}
+       GROUP BY i.id`
+    )
+    .all(...params);
+
+  // Group by item_name ordered by total movement desc, specs sorted naturally asc within each item
+  const byName = new Map();
+  for (const row of rawBreakdown) {
+    let g = byName.get(row.item_name);
+    if (!g) {
+      g = { name: row.item_name, totalMoved: 0, rows: [] };
+      byName.set(row.item_name, g);
+    }
+    g.totalMoved += row.total_moved;
+    g.rows.push(row);
+  }
+  const itemBreakdown = Array.from(byName.values())
+    .sort((a, b) => b.totalMoved - a.totalMoved || a.name.localeCompare(b.name, 'zh-CN'))
+    .flatMap((g) =>
+      g.rows.sort(
+        (a, b) =>
+          (a.item_spec || '').localeCompare(b.item_spec || '', 'zh-CN', { numeric: true }) ||
+          a.item_id - b.item_id
+      )
+    );
+
+  res.json({ logs, total, summary, itemBreakdown });
 });
 
 export default router;

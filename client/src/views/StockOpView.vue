@@ -21,6 +21,7 @@ const OUT_REASONS = ['销售出库', '内部领用', '报损出库', '其他出�
 const mode = ref('in'); // 'in' | 'out' | 'adjust'
 const reason = ref(IN_REASONS[0]);
 const note = ref('');
+const noteSuggestions = ref([]);
 const q = ref('');
 
 const items = ref([]);
@@ -35,12 +36,31 @@ const submitting = ref(false);
 
 const reasons = computed(() => (mode.value === 'in' ? IN_REASONS : OUT_REASONS));
 
+const visibleSuggestions = computed(() => {
+  if (mode.value === 'adjust') return [];
+  const kw = note.value.trim().toLowerCase();
+  const list = noteSuggestions.value || [];
+  if (!kw) return list.slice(0, 10);
+  return list.filter((s) => s.toLowerCase().includes(kw) && s !== note.value.trim()).slice(0, 10);
+});
+
+async function fetchNoteSuggestions() {
+  if (mode.value === 'adjust') return;
+  try {
+    const res = await api.getNoteSuggestions(mode.value);
+    noteSuggestions.value = res.suggestions || [];
+  } catch {
+    // ignore
+  }
+}
+
 watch(mode, (val) => {
   selected.value = {};
   error.value = '';
   successMsg.value = '';
   if (val === 'in') reason.value = IN_REASONS[0];
   if (val === 'out') reason.value = OUT_REASONS[0];
+  fetchNoteSuggestions();
 });
 
 async function fetchItems() {
@@ -55,7 +75,10 @@ async function fetchItems() {
   }
 }
 
-onMounted(fetchItems);
+onMounted(() => {
+  fetchItems();
+  fetchNoteSuggestions();
+});
 
 const filteredItems = computed(() => {
   const kw = q.value.trim().toLowerCase();
@@ -181,7 +204,7 @@ async function handleSubmit() {
     selected.value = {};
     note.value = '';
     showConfirm.value = false;
-    await fetchItems();
+    await Promise.all([fetchItems(), fetchNoteSuggestions()]);
   } catch (err) {
     error.value = err.message || '提交失败';
     showConfirm.value = false;
@@ -287,13 +310,36 @@ async function handleSubmit() {
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-500 mb-1.5">备注说明（选填）</label>
+          <label class="block text-xs font-medium text-slate-500 mb-1.5">
+            {{ mode === 'out' ? '客户 / 备注说明（选填）' : mode === 'in' ? '供应商 / 备注说明（选填）' : '备注说明（选填）' }}
+          </label>
           <input
             v-model="note"
             type="text"
-            :placeholder="mode === 'adjust' ? '例如：月底例行盘点' : '例如：采购单号、领用部门、客户名称'"
+            :placeholder="
+              mode === 'adjust'
+                ? '例如：月底例行盘点'
+                : mode === 'out'
+                  ? '例如：客户名称（如：兰田烟花）、领用部门'
+                  : '例如：供应商名称、采购单号'
+            "
             class="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
           />
+          <div
+            v-if="visibleSuggestions.length > 0"
+            class="mt-2 flex items-center gap-1.5 flex-wrap max-h-16 overflow-y-auto"
+          >
+            <span class="text-[11px] text-slate-400 shrink-0">快捷带入：</span>
+            <button
+              v-for="s in visibleSuggestions"
+              :key="s"
+              type="button"
+              class="px-2 py-0.5 rounded-lg text-xs bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 active:scale-[0.98] transition cursor-pointer max-w-[160px] truncate"
+              @click="note = s"
+            >
+              {{ s }}
+            </button>
+          </div>
         </div>
       </div>
 

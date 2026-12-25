@@ -367,10 +367,20 @@ router.get('/export/inventory', requireAuth, async (req, res) => {
   res.end();
 });
 
-// Export stock logs to Excel
+// Export stock logs to Excel (supports full log filters & optional per-item summary sheet for customer reconciliation)
 router.get('/export/logs', requireAuth, async (req, res) => {
-  const { startDate = '', endDate = '', excludeReverted = '', q = '' } = req.query;
+  const {
+    startDate = '',
+    endDate = '',
+    userId = '',
+    actionType = '',
+    excludeReverted = '',
+    withSummary = '',
+    q = '',
+    itemQ = '',
+  } = req.query;
   const cleanQ = String(q || '').trim();
+  const cleanItemQ = String(itemQ || '').trim();
   const conditions = [];
   const params = [];
 
@@ -382,12 +392,26 @@ router.get('/export/logs', requireAuth, async (req, res) => {
     conditions.push('l.created_at <= ?');
     params.push(`${endDate} 23:59:59`);
   }
+  if (userId && Number(userId) > 0) {
+    conditions.push('l.user_id = ?');
+    params.push(Number(userId));
+  }
+  if (actionType && ['in', 'out', 'adjust', 'revert'].includes(actionType)) {
+    conditions.push('l.action_type = ?');
+    params.push(actionType);
+  }
   if (excludeReverted === '1') {
     conditions.push(EFFECTIVE_LOG_COND);
   }
   if (cleanQ) {
+    conditions.push('(i.name LIKE ? OR i.spec LIKE ? OR l.note LIKE ? OR l.reason LIKE ? OR l.batch_no LIKE ?)');
+    const like = `%${cleanQ}%`;
+    params.push(like, like, like, like, like);
+  }
+  if (cleanItemQ) {
     conditions.push('(i.name LIKE ? OR i.spec LIKE ?)');
-    params.push(`%${cleanQ}%`, `%${cleanQ}%`);
+    const like = `%${cleanItemQ}%`;
+    params.push(like, like);
   }
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -408,6 +432,67 @@ router.get('/export/logs', requireAuth, async (req, res) => {
   const typeMap = { in: '入库', out: '出库', adjust: '盘点', revert: '冲销' };
 
   const workbook = new ExcelJS.Workbook();
+
+  // Optional Sheet 1: Per-item & spec reconciliation summary (effective non-reverted records)
+  if (withSummary === '1') {
+    const effConds = excludeReverted === '1' ? conditions : [...conditions, EFFECTIVE_LOG_COND];
+    const effWhere = effConds.length ? `WHERE ${effConds.join(' AND ')}` : '';
+    const breakdownRows = db
+      .prepare(
+        `SELECT
+           i.id AS item_id,
+           i.name AS item_name,
+           i.spec AS item_spec,
+           i.unit AS unit,
+           COALESCE(SUM(CASE WHEN l.delta > 0 THEN l.delta ELSE 0 END), 0) AS in_qty,
+           COALESCE(SUM(CASE WHEN l.delta < 0 THEN -l.delta ELSE 0 END), 0) AS out_qty,
+           COALESCE(SUM(l.delta), 0) AS net_qty,
+           COALESCE(SUM(ABS(l.delta)), 0) AS total_moved,
+           COUNT(*) AS op_count
+         FROM stock_logs l
+         JOIN items i ON l.item_id = i.id
+         ${effWhere}
+         GROUP BY i.id`
+      )
+      .all(...params);
+
+    const byName = new Map();
+    for (const r of breakdownRows) {
+      let g = byName.get(r.item_name);
+      if (!g) {
+        g = { name: r.item_name, totalMoved: 0, rows: [] };
+        byName.set(r.item_name, g);
+      }
+      g.totalMoved += r.total_moved;
+      g.rows.push(r);
+    }
+    const orderedBreakdown = Array.from(byName.values())
+      .sort((a, b) => b.totalMoved - a.totalMoved || a.name.localeCompare(b.name, 'zh-CN'))
+      .flatMap((g) =>
+        g.rows.sort(
+          (a, b) =>
+            (a.item_spec || '').localeCompare(b.item_spec || '', 'zh-CN', { numeric: true }) ||
+            a.item_id - b.item_id
+        )
+      );
+
+    const sumSheet = workbook.addWorksheet('货品分类汇总');
+    sumSheet.columns = [
+      { header: '序号', key: 'idx', width: 8 },
+      { header: '货品名称', key: 'item_name', width: 24 },
+      { header: '规格/型号', key: 'item_spec', width: 20 },
+      { header: '期间入库', key: 'in_qty', width: 12 },
+      { header: '期间出库', key: 'out_qty', width: 12 },
+      { header: '净变动', key: 'net_qty', width: 12 },
+      { header: '有效笔数', key: 'op_count', width: 10 },
+      { header: '单位', key: 'unit', width: 8 },
+    ];
+    sumSheet.getRow(1).font = { bold: true };
+    orderedBreakdown.forEach((r, idx) => {
+      sumSheet.addRow({ idx: idx + 1, ...r });
+    });
+  }
+
   const sheet = workbook.addWorksheet('出入库流水明细');
 
   sheet.columns = [
@@ -435,8 +520,10 @@ router.get('/export/logs', requireAuth, async (req, res) => {
   }
 
   const tag = startDate && endDate ? `${startDate}_${endDate}` : new Date().toISOString().slice(0, 10);
-  const qTag = cleanQ ? `_${safeFilenameTag(cleanQ)}` : '';
-  const filename = encodeURIComponent(`出入库流水${qTag}_${tag}.xlsx`);
+  const labelWord = cleanQ || cleanItemQ;
+  const qTag = labelWord ? `_${safeFilenameTag(labelWord)}` : '';
+  const prefix = withSummary === '1' ? '往来流水对账' : '出入库流水';
+  const filename = encodeURIComponent(`${prefix}${qTag}_${tag}.xlsx`);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
   await workbook.xlsx.write(res);

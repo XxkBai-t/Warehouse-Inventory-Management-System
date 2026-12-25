@@ -41,6 +41,7 @@ const dayModal = ref({
   summary: null,
   logs: [],
   loading: false,
+  error: '',
   filter: 'all', // 'all' | 'in' | 'out'
 });
 
@@ -175,6 +176,7 @@ async function openDayDetail(row) {
     summary: row,
     logs: [],
     loading: true,
+    error: '',
     filter: 'all',
   };
   try {
@@ -187,7 +189,7 @@ async function openDayDetail(row) {
     });
     dayModal.value.logs = res.logs || [];
   } catch (err) {
-    alert(err.message || '获取当日明细失败');
+    dayModal.value.error = err.message || '获取当日明细失败';
   } finally {
     dayModal.value.loading = false;
   }
@@ -199,7 +201,7 @@ function exportInventory() {
 
 function exportLogs(from = startDate.value, to = endDate.value) {
   window.open(
-    api.exportExcelUrl('logs', { startDate: from, endDate: to, q: appliedQuery.value, excludeReverted: '1' }),
+    api.exportExcelUrl('logs', { startDate: from, endDate: to, itemQ: appliedQuery.value, excludeReverted: '1' }),
     '_blank'
   );
 }
@@ -572,6 +574,9 @@ function exportRanking() {
 
           <!-- Logs Body -->
           <div class="p-4 sm:p-5 overflow-y-auto flex-1 space-y-2.5">
+            <div v-if="dayModal.error" class="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200">
+              {{ dayModal.error }}
+            </div>
             <div v-if="dayModal.loading" class="py-10 text-center text-sm text-slate-400">
               正在加载当日明细...
             </div>

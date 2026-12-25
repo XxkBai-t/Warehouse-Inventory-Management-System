@@ -9,9 +9,12 @@ import {
   Send,
   LogOut,
   KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-vue-next';
-import { api } from '../api/index.js';
+import { api, setToken } from '../api/index.js';
 import { useAuth } from '../stores/auth.js';
+import ConfirmModal from '../components/ConfirmModal.vue';
 
 const { state, isAdmin, isRootAdmin, roleLabel, logout } = useAuth();
 
@@ -22,6 +25,20 @@ const users = ref([]);
 const userForm = ref({ username: '', name: '', password: '', role: 'operator' });
 const userError = ref('');
 const userSuccess = ref('');
+const resetModal = ref({
+  open: false,
+  user: null,
+  password: '',
+  showPass: false,
+  loading: false,
+  error: '',
+});
+const deleteUserModal = ref({
+  open: false,
+  user: null,
+  loading: false,
+  error: '',
+});
 
 // --- Backup state ---
 const backupForm = ref({
@@ -145,45 +162,87 @@ async function createUser() {
 }
 
 async function changeUserRole(u, role) {
+  userError.value = '';
+  userSuccess.value = '';
   try {
     await api.updateUser(u.id, { role });
+    userSuccess.value = `已将「${u.name}」的角色更新为${ROLE_LABELS[role] || role}`;
     await fetchUsers();
   } catch (err) {
-    alert(err.message || '修改角色失败');
+    userError.value = err.message || '修改角色失败';
     await fetchUsers();
   }
 }
 
 async function toggleUserActive(u) {
+  userError.value = '';
+  userSuccess.value = '';
   try {
     await api.updateUser(u.id, { is_active: !u.is_active });
+    userSuccess.value = `账号「${u.name}」已${u.is_active ? '禁用' : '启用'}`;
     await fetchUsers();
   } catch (err) {
-    alert(err.message || '操作失败');
+    userError.value = err.message || '操作失败';
   }
 }
 
-async function resetPassword(u) {
-  const pw = window.prompt(`为「${u.name} (${u.username})」设置新密码（至少 6 位）：`);
-  if (!pw) return;
+function resetPassword(u) {
+  resetModal.value = {
+    open: true,
+    user: u,
+    password: '',
+    showPass: false,
+    loading: false,
+    error: '',
+  };
+}
+
+async function confirmResetPassword() {
+  const u = resetModal.value.user;
+  const pw = resetModal.value.password;
+  if (!u) return;
+  if (!pw || pw.length < 6) {
+    resetModal.value.error = '新密码长度不能少于 6 位';
+    return;
+  }
+  resetModal.value.loading = true;
+  resetModal.value.error = '';
   try {
     await api.resetUserPassword(u.id, pw);
-    alert('密码已重置');
+    resetModal.value.open = false;
+    userError.value = '';
+    userSuccess.value = `已重置「${u.name} (@${u.username})」的密码，该账号旧设备登录已自动失效`;
   } catch (err) {
-    alert(err.message || '重置失败');
+    resetModal.value.error = err.message || '重置失败';
+  } finally {
+    resetModal.value.loading = false;
   }
 }
 
-async function deleteUser(u) {
-  const ok = window.confirm(
-    `确定彻底删除账号「${u.name} (@${u.username})」吗？\n\n注意：删除后无法恢复；若该账号已有历史操作日志，请改用「禁用」。`
-  );
-  if (!ok) return;
+function deleteUser(u) {
+  deleteUserModal.value = {
+    open: true,
+    user: u,
+    loading: false,
+    error: '',
+  };
+}
+
+async function confirmDeleteUser() {
+  const u = deleteUserModal.value.user;
+  if (!u) return;
+  deleteUserModal.value.loading = true;
+  deleteUserModal.value.error = '';
   try {
     await api.deleteUser(u.id);
+    deleteUserModal.value.open = false;
+    userError.value = '';
+    userSuccess.value = `账号「${u.name} (@${u.username})」已删除`;
     await fetchUsers();
   } catch (err) {
-    alert(err.message || '删除失败');
+    deleteUserModal.value.error = err.message || '删除失败';
+  } finally {
+    deleteUserModal.value.loading = false;
   }
 }
 
@@ -191,9 +250,12 @@ async function deleteUser(u) {
 async function submitChangePassword() {
   pwMsg.value = { type: '', text: '' };
   try {
-    await api.changePassword(pwForm.value);
+    const res = await api.changePassword(pwForm.value);
+    if (res?.token) {
+      setToken(res.token);
+    }
     pwForm.value = { oldPassword: '', newPassword: '' };
-    pwMsg.value = { type: 'ok', text: '密码修改成功，下次登录请使用新密码' };
+    pwMsg.value = { type: 'ok', text: res?.message || '密码修改成功，其他已登录设备已自动下线' };
   } catch (err) {
     pwMsg.value = { type: 'err', text: err.message || '修改密码失败' };
   }
@@ -540,5 +602,77 @@ async function submitChangePassword() {
         </p>
       </div>
     </div>
+
+    <!-- Reset User Password Modal -->
+    <ConfirmModal
+      :open="resetModal.open"
+      title="重置账号密码"
+      confirm-text="确认重置"
+      confirm-class="bg-blue-600 hover:bg-blue-700 text-white"
+      :loading="resetModal.loading"
+      @cancel="resetModal.open = false"
+      @confirm="confirmResetPassword"
+    >
+      <div v-if="resetModal.user" class="space-y-3">
+        <div
+          v-if="resetModal.error"
+          class="p-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200"
+        >
+          {{ resetModal.error }}
+        </div>
+        <p class="text-slate-700">
+          为 <strong>{{ resetModal.user.name }}</strong>
+          <span class="text-slate-400 text-xs ml-1">(@{{ resetModal.user.username }})</span>
+          设置新的登录密码：
+        </p>
+        <div class="relative">
+          <input
+            v-model="resetModal.password"
+            :type="resetModal.showPass ? 'text' : 'password'"
+            placeholder="请输入新密码（至少 6 位）"
+            autocomplete="new-password"
+            class="w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
+            @keyup.enter="confirmResetPassword"
+          />
+          <button
+            type="button"
+            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+            @click="resetModal.showPass = !resetModal.showPass"
+          >
+            <EyeOff v-if="resetModal.showPass" class="w-4 h-4" />
+            <Eye v-else class="w-4 h-4" />
+          </button>
+        </div>
+        <p class="text-xs text-slate-500 bg-slate-50 p-2.5 rounded-xl">
+          重置后，该员工在旧手机或电脑上的免密登录状态将<strong>立即自动失效</strong>，需使用新密码重新登录。
+        </p>
+      </div>
+    </ConfirmModal>
+
+    <!-- Delete User Confirm Modal -->
+    <ConfirmModal
+      :open="deleteUserModal.open"
+      title="确认删除账号"
+      confirm-text="确认删除"
+      confirm-class="bg-rose-600 hover:bg-rose-700 text-white"
+      :loading="deleteUserModal.loading"
+      @cancel="deleteUserModal.open = false"
+      @confirm="confirmDeleteUser"
+    >
+      <div v-if="deleteUserModal.user" class="space-y-3">
+        <div
+          v-if="deleteUserModal.error"
+          class="p-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200"
+        >
+          {{ deleteUserModal.error }}
+        </div>
+        <p class="text-slate-700">
+          确定彻底删除账号 <strong>「{{ deleteUserModal.user.name }} (@{{ deleteUserModal.user.username }})」</strong> 吗？
+        </p>
+        <p class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl leading-relaxed">
+          删除后不可恢复；若该账号已有历史出入库操作记录，系统将阻止删除以保留追溯链条，届时请改用<strong>「禁用」</strong>功能。
+        </p>
+      </div>
+    </ConfirmModal>
   </div>
 </template>

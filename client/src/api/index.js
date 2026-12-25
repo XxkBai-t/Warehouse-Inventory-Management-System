@@ -85,6 +85,8 @@ export const api = {
     });
     return request(`/api/stock/logs?${qs.toString()}`);
   },
+  getNoteSuggestions: (mode = '') =>
+    request(`/api/stock/note-suggestions${mode ? `?mode=${encodeURIComponent(mode)}` : ''}`),
 
   // Stats & Export
   getStats: (params = {}) => {

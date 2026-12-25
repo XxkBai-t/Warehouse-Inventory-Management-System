@@ -18,12 +18,29 @@ const OUT_REASONS = ['销售出库', '内部领用', '报损出库', '其他出�
 const quantity = ref(1);
 const reason = ref('采购入库');
 const note = ref('');
+const noteSuggestions = ref([]);
 const error = ref('');
 const showConfirm = ref(false);
 const submitting = ref(false);
 
 const reasons = computed(() => (props.mode === 'in' ? IN_REASONS : OUT_REASONS));
 const isIn = computed(() => props.mode === 'in');
+
+const visibleSuggestions = computed(() => {
+  const kw = note.value.trim().toLowerCase();
+  const list = noteSuggestions.value || [];
+  if (!kw) return list.slice(0, 8);
+  return list.filter((s) => s.toLowerCase().includes(kw) && s !== note.value.trim()).slice(0, 8);
+});
+
+async function loadSuggestions() {
+  try {
+    const res = await api.getNoteSuggestions(props.mode);
+    noteSuggestions.value = res.suggestions || [];
+  } catch {
+    // ignore suggestion errors
+  }
+}
 
 const afterStock = computed(() => {
   if (!props.item) return 0;
@@ -40,6 +57,7 @@ watch(
       note.value = '';
       error.value = '';
       showConfirm.value = false;
+      loadSuggestions();
     }
   }
 );
@@ -92,7 +110,7 @@ async function handleSubmit() {
       class="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4"
       @click.self="$emit('close')"
     >
-      <div class="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white shadow-xl overflow-hidden">
+      <div class="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
         <div
           class="px-5 py-4 flex items-center justify-between border-b"
           :class="isIn ? 'bg-emerald-50/70 border-emerald-100' : 'bg-amber-50/70 border-amber-100'"
@@ -118,7 +136,7 @@ async function handleSubmit() {
           </button>
         </div>
 
-        <div class="p-5 space-y-4">
+        <div class="p-5 space-y-4 overflow-y-auto flex-1">
           <div v-if="error" class="p-3 rounded-xl bg-rose-50 text-rose-700 text-sm border border-rose-200">
             {{ error }}
           </div>
@@ -186,13 +204,30 @@ async function handleSubmit() {
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-slate-700 mb-1.5">备注（选填）</label>
+            <label class="block text-sm font-medium text-slate-700 mb-1.5">
+              {{ isIn ? '供应商 / 备注（选填）' : '客户 / 备注（选填）' }}
+            </label>
             <input
               v-model="note"
               type="text"
-              placeholder="例如：供应商送货、客户订单号等"
+              :placeholder="isIn ? '例如：供应商名称、送货单号等' : '例如：客户名称（如：兰田烟花）、领用部门等'"
               class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none"
             />
+            <div
+              v-if="visibleSuggestions.length > 0"
+              class="mt-2 flex items-center gap-1.5 flex-wrap max-h-16 overflow-y-auto"
+            >
+              <span class="text-[11px] text-slate-400 shrink-0">快捷带入：</span>
+              <button
+                v-for="s in visibleSuggestions"
+                :key="s"
+                type="button"
+                class="px-2 py-0.5 rounded-lg text-xs bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700 active:scale-[0.98] transition cursor-pointer max-w-[160px] truncate"
+                @click="note = s"
+              >
+                {{ s }}
+              </button>
+            </div>
           </div>
 
           <div class="rounded-xl bg-slate-50 px-4 py-3 flex items-center justify-between text-sm">

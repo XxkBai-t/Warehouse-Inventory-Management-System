@@ -17,6 +17,7 @@ import { api } from '../api/index.js';
 import { useAuth } from '../stores/auth.js';
 import QuickStockModal from '../components/QuickStockModal.vue';
 import ItemFormModal from '../components/ItemFormModal.vue';
+import ConfirmModal from '../components/ConfirmModal.vue';
 
 const { isAdmin, canOperate } = useAuth();
 
@@ -34,6 +35,7 @@ const appliedQuery = ref('');
 // Modals
 const quickModal = ref({ open: false, item: null, mode: 'in' });
 const itemForm = ref({ open: false, item: null });
+const actionModal = ref({ open: false, type: '', item: null, loading: false, error: '' });
 const previewImage = ref('');
 
 let searchTimer = null;
@@ -115,43 +117,64 @@ function openEdit(item) {
 }
 
 function formatItemLabel(item) {
+  if (!item) return '';
   return item.spec ? `${item.name}（${item.spec}）` : item.name;
 }
 
-async function disableItem(item) {
-  const ok = window.confirm(
-    `确定停用「${formatItemLabel(item)}」吗？停用后将移至本页下方的「停用货品」区域，不再参与正常出入库，历史日志完整保留。`
-  );
-  if (!ok) return;
-  try {
-    await api.archiveItem(item.id, true);
-    await fetchItems();
-  } catch (err) {
-    alert(err.message || '操作失败');
-  }
+function disableItem(item) {
+  actionModal.value = { open: true, type: 'disable', item, loading: false, error: '' };
 }
 
-async function restoreItem(item) {
-  const ok = window.confirm(`确定恢复启用「${formatItemLabel(item)}」吗？恢复后将重新出现在上方正常库存列表中。`);
-  if (!ok) return;
-  try {
-    await api.archiveItem(item.id, false);
-    await fetchItems();
-  } catch (err) {
-    alert(err.message || '恢复失败');
-  }
+function restoreItem(item) {
+  actionModal.value = { open: true, type: 'restore', item, loading: false, error: '' };
 }
 
-async function deleteItem(item) {
-  const ok = window.confirm(
-    `确定要彻底删除「${formatItemLabel(item)}」吗？\n\n警告：彻底删除将同时清除该货品的全部历史出入库、盘点与冲销记录，并同步影响对应日期的统计报表数据，且删除后无法恢复！\n\n如仅需暂停使用并保留历史数据，请取消并保持「停用」状态。`
-  );
-  if (!ok) return;
+function deleteItem(item) {
+  actionModal.value = { open: true, type: 'delete', item, loading: false, error: '' };
+}
+
+const actionModalMeta = computed(() => {
+  const { type } = actionModal.value;
+  if (type === 'disable') {
+    return {
+      title: '确认停用货品',
+      confirmText: '确认停用',
+      confirmClass: 'bg-amber-600 hover:bg-amber-700 text-white',
+    };
+  }
+  if (type === 'restore') {
+    return {
+      title: '确认恢复启用',
+      confirmText: '恢复启用',
+      confirmClass: 'bg-blue-600 hover:bg-blue-700 text-white',
+    };
+  }
+  return {
+    title: '确认彻底删除货品',
+    confirmText: '彻底删除',
+    confirmClass: 'bg-rose-600 hover:bg-rose-700 text-white',
+  };
+});
+
+async function confirmItemAction() {
+  const { type, item } = actionModal.value;
+  if (!item) return;
+  actionModal.value.loading = true;
+  actionModal.value.error = '';
   try {
-    await api.deleteItem(item.id);
+    if (type === 'disable') {
+      await api.archiveItem(item.id, true);
+    } else if (type === 'restore') {
+      await api.archiveItem(item.id, false);
+    } else if (type === 'delete') {
+      await api.deleteItem(item.id);
+    }
+    actionModal.value.open = false;
     await fetchItems();
   } catch (err) {
-    alert(err.message || '删除失败');
+    actionModal.value.error = err.message || '操作失败';
+  } finally {
+    actionModal.value.loading = false;
   }
 }
 </script>
@@ -528,5 +551,54 @@ async function deleteItem(item) {
       @close="itemForm.open = false"
       @saved="fetchItems"
     />
+
+    <!-- Item Disable / Restore / Delete Confirm Modal -->
+    <ConfirmModal
+      :open="actionModal.open"
+      :title="actionModalMeta.title"
+      :confirm-text="actionModalMeta.confirmText"
+      :confirm-class="actionModalMeta.confirmClass"
+      :loading="actionModal.loading"
+      @cancel="actionModal.open = false"
+      @confirm="confirmItemAction"
+    >
+      <div v-if="actionModal.item" class="space-y-3">
+        <div
+          v-if="actionModal.error"
+          class="p-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200"
+        >
+          {{ actionModal.error }}
+        </div>
+
+        <template v-if="actionModal.type === 'disable'">
+          <p class="text-slate-700">
+            确定停用货品 <strong>「{{ formatItemLabel(actionModal.item) }}」</strong> 吗？
+          </p>
+          <p class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl leading-relaxed">
+            停用后将移至本页下方的「停用货品」区域，不再参与日常出入库，所有历史日志与统计数据均完整保留，随时可恢复启用。
+          </p>
+        </template>
+
+        <template v-else-if="actionModal.type === 'restore'">
+          <p class="text-slate-700">
+            确定恢复启用 <strong>「{{ formatItemLabel(actionModal.item) }}」</strong> 吗？
+          </p>
+          <p class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl">
+            恢复后将重新出现在上方正常实时库存列表中（当前剩余库存：{{ actionModal.item.stock }} 件）。
+          </p>
+        </template>
+
+        <template v-else-if="actionModal.type === 'delete'">
+          <p class="text-slate-800">
+            确定要彻底删除 <strong>「{{ formatItemLabel(actionModal.item) }}」</strong> 吗？
+          </p>
+          <div class="text-xs text-rose-700 bg-rose-50 border border-rose-200/80 p-3 rounded-xl space-y-1.5 leading-relaxed">
+            <div class="font-semibold">警告：此操作不可恢复！</div>
+            <div>彻底删除将同时清除该货品的全部历史出入库、盘点与冲销记录，并同步影响对应日期的统计报表数据。</div>
+            <div class="text-slate-600">如仅需暂停使用并保留历史账目，请点击取消并保持「停用」状态。</div>
+          </div>
+        </template>
+      </div>
+    </ConfirmModal>
   </div>
 </template>
